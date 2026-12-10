@@ -3,7 +3,6 @@ package app
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
-	"github.com/egoist/mygo/plugins/updater/native"
 
 	"mygo-music/internal/i18n"
 )
@@ -28,13 +27,11 @@ func (a *app) useUpdater(language string) {
 	if language == i18n.Chinese {
 		tag = "zh-Hans"
 	}
-	mygo.Use(native.New(updater.Options{Language: tag}))
+	mygo.Use(updater.New(updater.Options{Language: tag}))
 	a.updates = true
 	// A check or an answer in the update window changes what the settings
 	// show.
 	updater.OnChange(func() {
-		if a.settingsWin != nil {
-			a.settingsWin.Invalidate()
-		}
+		bump(a.updaterRev)
 	})
 }

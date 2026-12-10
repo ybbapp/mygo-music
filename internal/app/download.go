@@ -239,7 +239,7 @@ func (a *app) uniqueDownloads(jobs []*downloadJob) ([]*downloadJob, int) {
 
 func (a *app) duplicateDownloads(n int) {
 	if n > 0 {
-		a.toast = Tf("Skipped %d duplicate downloads", n)
+		a.toast.Set(Tf("Skipped %d duplicate downloads", n))
 	}
 }
 
@@ -250,7 +250,7 @@ func (a *app) enqueueDownloads(jobs []*downloadJob, dir string) {
 		return
 	}
 	if len(a.downloads.batches) >= 8 {
-		a.toast = T("Download queue is full")
+		a.toast.Set(T("Download queue is full"))
 		return
 	}
 	for _, job := range jobs {
@@ -264,7 +264,7 @@ func (a *app) enqueueDownloads(jobs []*downloadJob, dir string) {
 
 func (a *app) downloadPlaylist(pl music.Playlist) {
 	if pl.TrackCount > len(pl.Tracks) {
-		a.toast = T("This playlist is incomplete and cannot be downloaded in full")
+		a.toast.Set(T("This playlist is incomplete and cannot be downloaded in full"))
 		return
 	}
 	a.downloadTracks(pl.Tracks)
@@ -306,6 +306,7 @@ func (a *app) runDownloads() {
 	if limit < 1 || limit > 8 {
 		limit = 3
 	}
+	started := false
 	for q.active < limit && len(q.batches) > 0 {
 		var b *downloadBatch
 		for _, pending := range q.batches {
@@ -322,6 +323,7 @@ func (a *app) runDownloads() {
 		job.state = "downloading"
 		b.next++
 		q.active++
+		started = true
 		go func() {
 			var err error
 			attempts := 0
@@ -371,6 +373,9 @@ func (a *app) runDownloads() {
 				a.runDownloads()
 			})
 		}()
+	}
+	if started {
+		bump(a.downloadRev)
 	}
 }
 

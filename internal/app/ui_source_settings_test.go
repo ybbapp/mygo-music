@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mygo-music/internal/music"
 )
@@ -38,17 +39,17 @@ func newSettingSource(a *app) *settingSource {
 }
 
 func settingTester(a *app, st music.Setting) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) { a.sourceSetting(c, a.library, st, paletteFor(c.Theme())) }, 640, 500)
+	return ui.NewTester(func() { c := ui.Current(); a.sourceSetting(a.library, st, paletteFor(c.Theme())) }, 640, 500)
 }
 
-func clickSettingRole(t *testing.T, tt *ui.Tester, role ui.Role, label string) {
+func clickSettingRole(t *testing.T, tt *ui.Tester, role ui.AccessRole, label string) {
 	t.Helper()
 	n, ok := tt.AccessByRole(role, label)
 	if !ok {
 		t.Fatalf("missing control %q", label)
 	}
 	r := n.Bounds
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 }
 
 // A switch saves canonical strings once, and ignores more clicks until completion.
@@ -223,7 +224,7 @@ func TestTypedSettingSaveRetry(t *testing.T) {
 	wait(t, kept, "first save")
 	runPost(t, post)
 	tt.Frame()
-	if !strings.Contains(a.toast, "storage unavailable") {
+	if !strings.Contains(a.toast.Get(), "storage unavailable") {
 		t.Fatal("save error was not reported")
 	}
 	clickSettingRole(t, tt, ui.RoleButton, "Save changes")
@@ -359,14 +360,15 @@ func TestTypedSettingFrames(t *testing.T) {
 				{Key: "auth", Type: "select", Label: "Sign-in method", Options: []music.SettingOption{{Value: "", Label: "Automatic (token)"}, {Value: "legacy", Label: "Legacy password"}}},
 				{Key: "enabled", Type: "boolean", Label: "Save listening history", Help: "Send played tracks to your server."},
 			}
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				p := paletteFor(c.Theme())
-				ui.Column(c).Padding(24).Gap(20).Children(func() {
+				ui.Column().Style(style.Padding(24), style.Gap(20)).Children(func() {
 					for _, st := range fields {
-						a.sourceSetting(c.Key(st.Key), a.library, st, p)
+						a.sourceSetting(a.library, st, p)
 					}
 				})
-			}, width, 700)
+			}, float32(width), 700)
 			tt.SetDark(dark)
 			settled(tt)
 			saveFrame(t, dir, fmt.Sprintf("setting-types-%d-dark-%v", width, dark), tt.Image())

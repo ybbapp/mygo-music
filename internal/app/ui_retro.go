@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -36,12 +37,12 @@ const (
 
 // retroPlayer shows tr in style, size across, art its cover and tint the
 // cover's color.
-func (a *app) retroPlayer(c *ui.Context, style string, tr *music.Track, art *artwork, size float32, tint ui.Color) {
+func (a *app) retroPlayer(style string, tr *music.Track, art func() *artwork, size func() float32, tint func() mygostyle.Color) {
 	switch style {
 	case "cassette":
-		a.cassette(c, tr, art, size, tint)
+		a.cassette(tr, art, size, tint)
 	default:
-		a.turntable(c, art, size, tint)
+		a.turntable(art, size, tint)
 	}
 }
 
@@ -49,7 +50,7 @@ func (a *app) retroPlayer(c *ui.Context, style string, tr *music.Track, art *art
 // playback, has turned at pos, and asks for the next paint while it plays;
 // asked for less motion, it stays still.
 func (a *app) spinning(p *ui.Painter, speed float64) float32 {
-	if p.Preferences().ReduceMotion {
+	if p.ReduceMotion() {
 		return 0
 	}
 	if a.pl.Playing() {
@@ -71,28 +72,44 @@ func (a *app) progress() float32 {
 // stroke with a radius of r.
 func circle(x, y, r float32) ui.Rect { return ui.Rect{X: x - r, Y: y - r, W: 2 * r, H: 2 * r} }
 
-var black = ui.RGB(0, 0, 0)
+var black = mygostyle.RGB(0, 0, 0)
 
 // turntable is a record turning on a turntable, size across, its label the
 // cover: the tonearm lies on it while it plays, at its edge as a song
 // starts and nearing the label as it ends, and lifts off to its rest as
 // the song pauses.
-func (a *app) turntable(c *ui.Context, art *artwork, size float32, tint ui.Color) {
+func (a *app) turntable(artFn func() *artwork, sizeFn func() float32, tintFn func() mygostyle.Color) {
 	pl := a.pl
-	bmp := bitmap(art)
-	parts := retroBitmaps()
-	radius := a.npRadius(c, 16, size)
-	deck := ui.Box(c.Key("turntable")).Fill().Radius(radius).Shadow(0, 30, 60, -12, ui.RGBA(0, 0, 0, 0.6))
-	on := float32(0)
-	if pl.Playing() {
-		on = 1
-	}
-	if c.Preferences().ReduceMotion {
-		on = deck.Jump("arm", on)
-	} else {
-		on = deck.AnimateTo("arm", on, ui.Animation{Spring: ui.SpringOptions{Duration: 900 * time.Millisecond, Bounce: 0.08}})
-	}
+	parts := vinylBitmaps()
+	arm := ui.AnimateTo(func() float32 {
+		if a.ps.playing.Get() {
+			return 1
+		}
+		return 0
+	}, ui.Animation{Spring: ui.SpringOptions{Duration: 900 * time.Millisecond, Bounce: 0.08}})
+
+	deck := ui.Box().Key("turntable").Style(
+		mygostyle.Width(mygostyle.Fill),
+		mygostyle.Height(mygostyle.Fill),
+		mygostyle.Radius(func() float32 { return a.npRadius(16, sizeFn()) }),
+		mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 30, Blur: 60, Spread: -12, Color: mygostyle.RGBA(0, 0, 0, 0.6)}),
+	)
+	ui.Effect(func() {
+		artFn()
+		tintFn()
+		a.ps.playing.Get()
+		a.ps.seekRev.Get()
+		arm.Get()
+		deck.Repaint()
+	})
+	var (
+		labelSize  float32
+		drawLabels func(p *ui.Painter, r ui.Rect)
+	)
 	deck.Draw(func(p *ui.Painter, r ui.Rect) {
+		bmp := bitmap(ui.Untrack(artFn))
+		tint := ui.Untrack(tintFn)
+		on := arm.Peek()
 		s := r.W
 		p.Image(parts.deck, r, ui.FillBox)
 		cx, cy := r.X+deckCX*s, r.Y+deckCY*s
@@ -100,7 +117,7 @@ func (a *app) turntable(c *ui.Context, art *artwork, size float32, tint ui.Color
 		// The label, the cover printed on paper, turning with the record.
 		lr := deckRecord * deckLabel * s
 		spin := a.spinning(p, vinylTurn)
-		p.Transform(ui.Rotation(spin), cx, cy, func() {
+		p.Transform(ui.Rotation(spin).Around(cx, cy), func() {
 			p.Clip(circle(cx, cy, lr), lr, func() {
 				p.Fill(circle(cx, cy, lr), tint, lr)
 				if bmp != nil {
@@ -123,7 +140,7 @@ func (a *app) turntable(c *ui.Context, art *artwork, size float32, tint ui.Color
 			{Color: black.Alpha(0.5), At: 0}, {Color: black.Alpha(0), At: 1},
 		}}, sp*1.6)
 		p.FillRadialGradient(circle(cx, cy, sp), ui.RadialGradient{Center: ui.Point{X: 0.35, Y: 0.3}, Stops: []ui.GradientStop{
-			{Color: ui.Hex("#ffffff"), At: 0}, {Color: ui.Hex("#a5a5ac"), At: 0.45}, {Color: ui.Hex("#34343a"), At: 1},
+			{Color: mygostyle.Hex("#ffffff"), At: 0}, {Color: mygostyle.Hex("#a5a5ac"), At: 0.45}, {Color: mygostyle.Hex("#34343a"), At: 1},
 		}}, sp)
 
 		// The strobe's lamp glows while it plays.
@@ -131,9 +148,9 @@ func (a *app) turntable(c *ui.Context, art *artwork, size float32, tint ui.Color
 		if lamp > 0.01 {
 			lx, ly := r.X+deckLampX*s, r.Y+deckLampY*s
 			p.FillRadialGradient(circle(lx, ly, 0.06*s), ui.RadialGradient{Stops: []ui.GradientStop{
-				{Color: ui.RGBA(255, 70, 40, 0.75*lamp), At: 0}, {Color: ui.RGBA(255, 60, 30, 0.25*lamp), At: 0.3}, {Color: ui.RGBA(255, 60, 30, 0), At: 1},
+				{Color: mygostyle.RGBA(255, 70, 40, 0.75*lamp), At: 0}, {Color: mygostyle.RGBA(255, 60, 30, 0.25*lamp), At: 0.3}, {Color: mygostyle.RGBA(255, 60, 30, 0), At: 1},
 			}}, 0.06*s)
-			p.Fill(circle(lx, ly, 0.009*s), ui.RGBA(255, 190, 160, lamp), 0.009*s)
+			p.Fill(circle(lx, ly, 0.009*s), mygostyle.RGBA(255, 190, 160, lamp), 0.009*s)
 		}
 
 		// The tonearm, from its pivot: at rest it points down beside the
@@ -148,30 +165,35 @@ func (a *app) turntable(c *ui.Context, art *artwork, size float32, tint ui.Color
 		toward := math.Atan2(deckCY-deckPivotY, deckCX-deckPivotX)
 		played := float32(toward - math.Acos(max(-1, min(1, cos))) - offset)
 		angle := lerp(deckRest, played, on) * 180 / math.Pi
-		arm := func(img *ui.Bitmap, dx, dy float32) {
+		drawArm := func(img *ui.Bitmap, dx, dy float32) {
 			x, y := px+dx, py+dy
-			p.Transform(ui.Rotation(angle), x, y, func() {
+			p.Transform(ui.Rotation(angle).Around(x, y), func() {
 				p.Image(img, ui.Rect{X: x - armBack*s, Y: y - armSide*s, W: (armBack + armFront) * s, H: 2 * armSide * s}, ui.FillBox)
 			})
 		}
 		// Lifted, it is higher off the deck, its shadow farther and softer.
 		lift := s * (0.01 + 0.016*(1-on))
-		arm(parts.armShadow, lift*0.7, lift)
-		arm(parts.arm, 0, 0)
+		drawArm(parts.armShadow, lift*0.7, lift)
+		drawArm(parts.arm, 0, 0)
 
 		// What the buttons say, and the light of the speed playing.
-		// Printed in the middle of (x, y).
-		say := func(text string, x, y, size float32, color ui.Color) {
-			span := ui.Span{Text: text, Size: size, Weight: 700, LetterSpacing: size * 0.08, Color: color}
-			tw, th := p.MeasureText(0, span)
-			p.RichText(x-tw/2, y-th/2, 0, span)
+		// Cached per deck size so spinning frames don't re-shape static text.
+		if s != labelSize || drawLabels == nil {
+			labelSize = s
+			startLay := p.ShapeText("START", mygostyle.Of(mygostyle.FontSize(0.016*s), mygostyle.FontWeight(700), mygostyle.LetterSpacing(0.016*s*0.08)), 0)
+			r33Lay := p.ShapeText("33", mygostyle.Of(mygostyle.FontSize(0.015*s), mygostyle.FontWeight(700), mygostyle.LetterSpacing(0.015*s*0.08)), 0)
+			r45Lay := p.ShapeText("45", mygostyle.Of(mygostyle.FontSize(0.015*s), mygostyle.FontWeight(700), mygostyle.LetterSpacing(0.015*s*0.08)), 0)
+			drawLabels = func(p *ui.Painter, r ui.Rect) {
+				s := r.W
+				p.Text(startLay, r.X+0.0975*s-startLay.Width/2, r.Y+0.934*s-startLay.Height/2, black.Alpha(0.55))
+				p.Text(r33Lay, r.X+0.205*s-r33Lay.Width/2, r.Y+0.937*s-r33Lay.Height/2, white.Alpha(0.75))
+				p.Text(r45Lay, r.X+0.273*s-r45Lay.Width/2, r.Y+0.937*s-r45Lay.Height/2, white.Alpha(0.45))
+			}
 		}
-		say("START", r.X+0.0975*s, r.Y+0.934*s, 0.016*s, black.Alpha(0.55))
-		say("33", r.X+0.205*s, r.Y+0.937*s, 0.015*s, white.Alpha(0.75))
-		say("45", r.X+0.273*s, r.Y+0.937*s, 0.015*s, white.Alpha(0.45))
-		led := ui.Hex("#4a1d18")
+		drawLabels(p, r)
+		led := mygostyle.Hex("#4a1d18")
 		if pl.Playing() {
-			led = ui.Hex("#ff6a4a")
+			led = mygostyle.Hex("#ff6a4a")
 			p.FillRadialGradient(circle(r.X+0.205*s, r.Y+0.904*s, 0.012*s), ui.RadialGradient{Stops: []ui.GradientStop{
 				{Color: led.Alpha(0.6), At: 0}, {Color: led.Alpha(0), At: 1},
 			}}, 0.012*s)
@@ -183,21 +205,33 @@ func (a *app) turntable(c *ui.Context, art *artwork, size float32, tint ui.Color
 // cassette is a cassette playing, size wide: the song written on its
 // label, the cover printed beside the window where its reels turn, the
 // tape wound off the left one onto the right one as the song goes.
-func (a *app) cassette(c *ui.Context, tr *music.Track, art *artwork, size float32, tint ui.Color) {
-	bmp := bitmap(art)
-	parts := retroBitmaps()
-	w, h := size, size*tapeHeight
-	pen := ui.Hex("#1d2a6b")
-	ui.Column(c).Fill().Center().Children(func() {
-		shell := ui.Box(c.Key("cassette")).Size(w, h).Radius(w*tapeCorner).Shadow(0, 30, 60, -12, ui.RGBA(0, 0, 0, 0.6))
+func (a *app) cassette(tr *music.Track, artFn func() *artwork, sizeFn func() float32, tintFn func() mygostyle.Color) {
+	parts := cassetteBitmaps()
+	pen := mygostyle.Hex("#1d2a6b")
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Children(func() {
+		shell := ui.Box().Key("cassette").Style(
+			mygostyle.Width(func() mygostyle.Length { return mygostyle.Length(sizeFn()) }),
+			mygostyle.Height(func() mygostyle.Length { return mygostyle.Length(sizeFn() * tapeHeight) }),
+			mygostyle.Radius(func() float32 { return sizeFn() * tapeCorner }),
+			mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 30, Blur: 60, Spread: -12, Color: mygostyle.RGBA(0, 0, 0, 0.6)}),
+		)
+		ui.Effect(func() {
+			artFn()
+			tintFn()
+			a.ps.playing.Get()
+			a.ps.seekRev.Get()
+			shell.Repaint()
+		})
 		shell.Draw(func(p *ui.Painter, r ui.Rect) {
+			bmp := bitmap(ui.Untrack(artFn))
+			tint := ui.Untrack(tintFn)
 			s := r.W
 			at := func(x, y float32) (float32, float32) { return r.X + x*s, r.Y + y*s }
 
 			// Inside, behind the window: the reels on the dark plastic.
 			wx, wy := at(0.2, 0.24)
 			win := ui.Rect{X: wx, Y: wy, W: 0.6 * s, H: 0.15 * s}
-			p.Fill(win, ui.Hex("#151517"), 0.075*s)
+			p.Fill(win, mygostyle.Hex("#151517"), 0.075*s)
 			done := float64(a.progress())
 			hub, full := tapeHub*s, tapeFull*s
 			wound := func(f float64) float32 {
@@ -213,27 +247,27 @@ func (a *app) cassette(c *ui.Context, tr *music.Track, art *artwork, size float3
 					p.FillRadialGradient(circle(x+2, y+3, t+6), ui.RadialGradient{Stops: []ui.GradientStop{
 						{Color: black.Alpha(0.6), At: 0}, {Color: black.Alpha(0.6), At: t / (t + 6)}, {Color: black.Alpha(0), At: 1},
 					}}, t+6)
-					p.Fill(circle(x, y, t), ui.Hex("#2c1e16"), t)
+					p.Fill(circle(x, y, t), mygostyle.Hex("#2c1e16"), t)
 					p.FillConicGradient(circle(x, y, t), ui.ConicGradient{Angle: float32(lightTurn*180/math.Pi) + 90, Stops: []ui.GradientStop{
-						{Color: ui.RGBA(255, 220, 190, 0), At: 0},
-						{Color: ui.RGBA(255, 220, 190, 0.22), At: 0.25},
-						{Color: ui.RGBA(255, 220, 190, 0), At: 0.4},
-						{Color: ui.RGBA(255, 220, 190, 0), At: 0.6},
-						{Color: ui.RGBA(255, 220, 190, 0.16), At: 0.75},
-						{Color: ui.RGBA(255, 220, 190, 0), At: 0.9},
+						{Color: mygostyle.RGBA(255, 220, 190, 0), At: 0},
+						{Color: mygostyle.RGBA(255, 220, 190, 0.22), At: 0.25},
+						{Color: mygostyle.RGBA(255, 220, 190, 0), At: 0.4},
+						{Color: mygostyle.RGBA(255, 220, 190, 0), At: 0.6},
+						{Color: mygostyle.RGBA(255, 220, 190, 0.16), At: 0.75},
+						{Color: mygostyle.RGBA(255, 220, 190, 0), At: 0.9},
 					}}, t)
 					for k := float32(1); k < 6; k++ {
 						g := hub + (t-hub)*k/6
-						p.Stroke(circle(x, y, g), black.Alpha(0.12+0.06*float32(int(k)%2)), g, 0.5)
+						p.Border(circle(x, y, g), black.Alpha(0.12+0.06*float32(int(k)%2)), 0.5, g)
 					}
-					p.Stroke(circle(x, y, t), black.Alpha(0.5), t, 1)
+					p.Border(circle(x, y, t), black.Alpha(0.5), 1, t)
 				}
 			})
 			hw, _ := ui.ImageSize(parts.hub)
 			across := hw / tapePixels * s
 			for _, rx := range []float32{tapeReelL, tapeReelR} {
 				x, y := at(rx, tapeReelY)
-				p.Transform(ui.Rotation(spin), x, y, func() {
+				p.Transform(ui.Rotation(spin).Around(x, y), func() {
 					p.Image(parts.hub, ui.Rect{X: x - across/2, Y: y - across/2, W: across, H: across}, ui.FillBox)
 				})
 			}
@@ -255,16 +289,40 @@ func (a *app) cassette(c *ui.Context, tr *music.Track, art *artwork, size float3
 			if bmp != nil {
 				p.Image(bmp, cover, ui.Cover)
 			}
-			p.Stroke(cover, black.Alpha(0.25), 0, 0.75)
+			p.Border(cover, black.Alpha(0.25), 0.75, 0)
 		})
 		shell.Children(func() {
 			// What plays, written in pen on the label's lines.
-			ui.Text(c, tr.Name).Absolute().Top(w * 0.103).Left(w * 0.1).Right(w * 0.1).
-				FontSize(w * 0.044).FontWeight(600).Italic().TextColor(pen).SingleLine().PassThrough()
-			ui.Text(c, artistNames(tr.Artists)).Absolute().Top(w * 0.172).Left(w * 0.1).Right(w * 0.1).
-				FontSize(w * 0.03).FontWeight(500).Italic().TextColor(pen.Alpha(0.8)).SingleLine().PassThrough()
-			ui.Text(c, "A").Absolute().Top(w * 0.262).Left(w * 0.835).FontSize(w * 0.075).FontWeight(800).
-				TextColor(ui.Hex("#2a2420")).PassThrough()
+			ui.Text(tr.Name).Style(
+				mygostyle.Position(mygostyle.Absolute),
+				mygostyle.Top(func() mygostyle.Length { return mygostyle.Length(sizeFn() * 0.103) }),
+				mygostyle.Left(func() mygostyle.Length { return mygostyle.Length(sizeFn() * 0.1) }),
+				mygostyle.Right(func() mygostyle.Length { return mygostyle.Length(sizeFn() * 0.1) }),
+				mygostyle.FontSize(func() float32 { return sizeFn() * 0.044 }),
+				mygostyle.FontWeight(600),
+				mygostyle.Italic(true),
+				mygostyle.TextColor(pen),
+				mygostyle.SingleLine(true),
+			).PassThrough(true)
+			ui.Text(artistNames(tr.Artists)).Style(
+				mygostyle.Position(mygostyle.Absolute),
+				mygostyle.Top(func() mygostyle.Length { return mygostyle.Length(sizeFn() * 0.172) }),
+				mygostyle.Left(func() mygostyle.Length { return mygostyle.Length(sizeFn() * 0.1) }),
+				mygostyle.Right(func() mygostyle.Length { return mygostyle.Length(sizeFn() * 0.1) }),
+				mygostyle.FontSize(func() float32 { return sizeFn() * 0.03 }),
+				mygostyle.FontWeight(500),
+				mygostyle.Italic(true),
+				mygostyle.TextColor(pen.Alpha(0.8)),
+				mygostyle.SingleLine(true),
+			).PassThrough(true)
+			ui.Text("A").Style(
+				mygostyle.Position(mygostyle.Absolute),
+				mygostyle.Top(func() mygostyle.Length { return mygostyle.Length(sizeFn() * 0.262) }),
+				mygostyle.Left(func() mygostyle.Length { return mygostyle.Length(sizeFn() * 0.835) }),
+				mygostyle.FontSize(func() float32 { return sizeFn() * 0.075 }),
+				mygostyle.FontWeight(800),
+				mygostyle.TextColor(mygostyle.Hex("#2a2420")),
+			).PassThrough(true)
 		})
 	})
 }

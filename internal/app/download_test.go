@@ -40,15 +40,15 @@ func TestDownloadPlaylist(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.playlists["42"] = &music.Playlist{ID: "42", Tracks: tracks}
-	a.route = route{page: pagePlaylist, src: "fake", id: "42"}
+	a.route.Set(route{page: pagePlaylist, src: "fake", id: "42"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("Download Playlist"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, ch, func() bool { return len(a.downloads.history) == 3 && len(a.downloads.batches) == 0 })
-	if a.toast != "" {
-		t.Fatalf("download progress used a toast: %q", a.toast)
+	if a.toast.Peek() != "" {
+		t.Fatalf("download progress used a toast: %q", a.toast.Peek())
 	}
 	for name, want := range map[string]string{"Artist - First.mp3": "old", "Artist - First (1).mp3": "audio", "Artist - Last.mp3": "audio"} {
 		b, err := os.ReadFile(filepath.Join(dir, name))
@@ -63,7 +63,7 @@ func TestDownloadPlaylistThatPlaysElsewhereButStreams(t *testing.T) {
 	a := newTestApp()
 	fake(a).info.Playback = music.PlaybackRemote
 	a.playlists["42"] = &music.Playlist{ID: "42", Tracks: []music.Track{song("1", "First", "Artist")}}
-	a.route = route{page: pagePlaylist, src: "fake", id: "42"}
+	a.route.Set(route{page: pagePlaylist, src: "fake", id: "42"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 
@@ -85,7 +85,7 @@ func TestSongDownloadUsesQueue(t *testing.T) {
 	saveSongAs = func(*app, string) string { t.Error("opened save dialog"); return "" }
 	defer func() { saveSongAs = real }()
 	a.playlists["42"] = &music.Playlist{ID: "42", Tracks: []music.Track{song("1", "First", "Artist")}}
-	a.route = route{page: pagePlaylist, src: "fake", id: "42"}
+	a.route.Set(route{page: pagePlaylist, src: "fake", id: "42"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.RightClick("First"); err != nil {
@@ -163,8 +163,8 @@ func TestDownloadQueueBound(t *testing.T) {
 		a.download(song(fmt.Sprintf("single%d", i), "Single"))
 	}
 	a.download(song("extra", "Extra"))
-	if len(a.downloads.batches) != 8 || a.toast != "Download queue is full" {
-		t.Fatalf("queue: %d batches, toast %q", len(a.downloads.batches), a.toast)
+	if len(a.downloads.batches) != 8 || a.toast.Peek() != "Download queue is full" {
+		t.Fatalf("queue: %d batches, toast %q", len(a.downloads.batches), a.toast.Peek())
 	}
 	close(release)
 	until(t, ch, func() bool { return len(a.downloads.batches) == 0 })
@@ -181,7 +181,7 @@ func TestDownloadFolderSetting(t *testing.T) {
 	real := pickFolders
 	pickFolders = func(_ *app, got func([]string)) { got([]string{dir}) }
 	defer func() { pickFolders = real }()
-	a.settingsPage = "playback"
+	a.settingsPage.Set("playback")
 	tt := ui.NewTester(a.settingsView, 780, 900)
 	tt.Frame()
 	if err := tt.Click("Choose Folder…"); err != nil {
@@ -283,7 +283,7 @@ func TestDownloadConcurrencySetting(t *testing.T) {
 	}
 	a.downloadPlaylist(music.Playlist{Tracks: []music.Track{song("1", "One"), song("2", "Two")}})
 	wait(t, started, "first download")
-	a.settingsPage = "playback"
+	a.settingsPage.Set("playback")
 	tt := ui.NewTester(a.settingsView, 780, 1000)
 	tt.Frame()
 	clickSettingRole(t, tt, ui.RolePopUpButton, "Concurrent Downloads")
@@ -313,7 +313,7 @@ func chooseDownloadSong(t *testing.T, tt *ui.Tester, name string) {
 	if !ok {
 		t.Fatalf("no song %q", name)
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if err := tt.Click("Select " + name); err != nil {
 		t.Fatal(err)
@@ -335,7 +335,7 @@ func TestDownloadSelectedSongs(t *testing.T) {
 	unavailable.Unavailable = true
 	tracks := []music.Track{song("1", "First"), song("2", "Second"), unavailable}
 	a.playlists["42"] = &music.Playlist{ID: "42", TrackCount: 4, Tracks: tracks}
-	a.route = route{page: pagePlaylist, src: "fake", id: "42"}
+	a.route.Set(route{page: pagePlaylist, src: "fake", id: "42"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	before, ok := tt.Find("First")
@@ -384,7 +384,7 @@ func TestDownloadSelectedSongs(t *testing.T) {
 func TestDownloadSelectionControls(t *testing.T) {
 	a := newTestApp()
 	a.playlists["42"] = &music.Playlist{ID: "42", Tracks: []music.Track{song("1", "First"), song("2", "Second")}}
-	a.route = route{page: pagePlaylist, src: "fake", id: "42"}
+	a.route.Set(route{page: pagePlaylist, src: "fake", id: "42"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if a.selection.active {
@@ -417,11 +417,12 @@ func TestDownloadSelectionControls(t *testing.T) {
 func TestDownloadSelectionClearsOnListChange(t *testing.T) {
 	a := newTestApp()
 	a.playlists["42"] = &music.Playlist{ID: "42", Tracks: []music.Track{song("1", "First"), song("2", "Second")}}
-	a.route = route{page: pagePlaylist, src: "fake", id: "42"}
+	a.route.Set(route{page: pagePlaylist, src: "fake", id: "42"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	chooseDownloadSong(t, tt, "First")
 	a.playlists["42"].Tracks = []music.Track{song("2", "Second"), song("1", "First")}
+	bump(a.library.plRev)
 	tt.Frame()
 	if a.selection.active {
 		t.Fatal("selection survived the playlist changing")
@@ -447,7 +448,7 @@ func TestDownloadSelectionMixedSources(t *testing.T) {
 	tr := song("1", "Remote Song")
 	tr.Source = "fake"
 	a.playlists["42"] = &music.Playlist{ID: "42", Tracks: []music.Track{tr}}
-	a.route = route{page: pagePlaylist, src: local.ID, id: "42"}
+	a.route.Set(route{page: pagePlaylist, src: local.ID, id: "42"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	chooseDownloadSong(t, tt, "Remote Song")
@@ -470,7 +471,7 @@ func TestDownloadSelectionLikedSongs(t *testing.T) {
 	fake(a).stream = func(id, quality string) (*music.Stream, error) { return &music.Stream{URL: srv.URL, Type: "mp3"}, nil }
 	a.likedPaged.loaded = true
 	a.likedList = []music.Track{song("1", "Liked First"), song("2", "Liked Second")}
-	a.route = route{page: pageLiked, src: "fake"}
+	a.route.Set(route{page: pageLiked, src: "fake"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	chooseDownloadSong(t, tt, "Liked First")
@@ -496,7 +497,7 @@ func TestDownloadPageClearCompleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route.page != pageDownloads {
+	if a.route.Peek().page != pageDownloads {
 		t.Fatal("download page did not open")
 	}
 	if doneCount, total := a.downloadProgress(); doneCount != 2 || total != 3 {
@@ -515,7 +516,7 @@ func TestDownloadPageClearCompleted(t *testing.T) {
 	}
 	tt.Key(ui.Cmd, ui.KeyBracketLeft)
 	tt.Frame()
-	if a.route.page != pageHome {
+	if a.route.Peek().page != pageHome {
 		t.Fatal("back did not leave the download page")
 	}
 }
@@ -539,8 +540,8 @@ func TestDownloadBeforeSaveDialogTimeout(t *testing.T) {
 	}
 	a.download(song("1", "Timed"))
 	until(t, ch, func() bool { return len(a.downloads.history) == 1 && a.downloads.history[0].state == "timeout" })
-	if a.toast != "" || calls.Load() != 1 {
-		t.Fatalf("toast %q, calls %d", a.toast, calls.Load())
+	if a.toast.Peek() != "" || calls.Load() != 1 {
+		t.Fatalf("toast %q, calls %d", a.toast.Peek(), calls.Load())
 	}
 	job := a.downloads.history[0]
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -565,7 +566,7 @@ func TestDownloadBeforeSaveDialogTimeout(t *testing.T) {
 func TestDownloadCheckboxAndPlayback(t *testing.T) {
 	a := newTestApp()
 	a.playlists["42"] = &music.Playlist{ID: "42", Tracks: []music.Track{song("1", "First"), song("2", "Second")}}
-	a.route = route{page: pagePlaylist, src: "fake", id: "42"}
+	a.route.Set(route{page: pagePlaylist, src: "fake", id: "42"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	chooseDownloadSong(t, tt, "First")
@@ -694,7 +695,7 @@ func TestDownloadRetryDeduplicates(t *testing.T) {
 	failed := &downloadJob{track: tr, state: "failed", err: music.ErrUnavailable}
 	a.downloads.history = []*downloadJob{failed, {track: tr, state: "done"}}
 	a.retryDownload(failed)
-	if failed.state != "failed" || len(a.downloads.batches) != 0 || a.toast != "Skipped 1 duplicate downloads" {
-		t.Fatalf("state %s, batches %d, toast %q", failed.state, len(a.downloads.batches), a.toast)
+	if failed.state != "failed" || len(a.downloads.batches) != 0 || a.toast.Peek() != "Skipped 1 duplicate downloads" {
+		t.Fatalf("state %s, batches %d, toast %q", failed.state, len(a.downloads.batches), a.toast.Peek())
 	}
 }

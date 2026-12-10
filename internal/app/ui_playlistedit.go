@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/music"
@@ -16,8 +17,9 @@ import (
 
 // nameDialog asks for a playlist's name: a new one's, or one's new name.
 type nameDialog struct {
-	open   bool
-	name   string
+	open   *ui.Signal[bool]
+	name   *ui.Signal[string]
+	rev    *ui.Signal[int]
 	rename string       // the playlist renamed, or "" to make one
 	add    *music.Track // the song to add to the playlist made, if any
 	busy   bool         // the source is making the playlist
@@ -25,7 +27,8 @@ type nameDialog struct {
 
 // deleteDialog asks whether to delete one of the listener's playlists.
 type deleteDialog struct {
-	open bool
+	open *ui.Signal[bool]
+	rev  *ui.Signal[int]
 	id   string
 	name string
 }
@@ -81,9 +84,9 @@ func (a *app) toggleSaved(pl music.Playlist) {
 				lib.setSaved(pl, !save, max(at, 0))
 				a.actionFailed(lib, err, T("That didn't work. Try again later."))
 			case save:
-				a.toast = T("Saved")
+				a.toast.Set(T("Saved"))
 			default:
-				a.toast = T("Removed from Saved")
+				a.toast.Set(T("Removed from Saved"))
 			}
 		})
 	}()
@@ -95,6 +98,7 @@ func (a *app) toggleSaved(pl music.Playlist) {
 func (l *library) setSaved(pl music.Playlist, save bool, at int) int {
 	if loaded := l.playlists[pl.ID]; loaded != nil {
 		loaded.Saved = save
+		bump(l.plRev)
 	}
 	// A new slice, not shifting the one the sidebar may be listing.
 	saved := slices.Clone(l.saved)
@@ -108,6 +112,7 @@ func (l *library) setSaved(pl music.Playlist, save bool, at int) int {
 		saved = slices.Insert(saved, min(at, len(saved)), pl)
 	}
 	l.saved = saved
+	bump(l.mineRev)
 	return was
 }
 
@@ -132,6 +137,7 @@ func (a *app) loadMine(lib *library) {
 					lib.saved = append(lib.saved, pl)
 				}
 			}
+			bump(lib.mineRev)
 		})
 	}()
 }
@@ -140,7 +146,8 @@ func (a *app) loadMine(lib *library) {
 // changed: loaded anew if shown, and the sidebar's covers with it.
 func (a *app) playlistChanged(lib *library, id string) {
 	delete(lib.playlists, id)
-	if a.route.page == pagePlaylist && a.route.src == lib.id && a.route.id == id {
+	bump(lib.plRev)
+	if r := a.route.Peek(); r.page == pagePlaylist && r.src == lib.id && r.id == id {
 		a.loadPlaylist(lib, id, false)
 	}
 	a.loadMine(lib)
@@ -156,26 +163,38 @@ func (a *app) newPlaylist(tr *music.Track) {
 	if !a.can("createPlaylist") {
 		return
 	}
-	a.naming = nameDialog{open: true, add: tr}
+	d := &a.naming
+	d.name.Set("")
+	d.rename = ""
+	d.add = tr
+	d.busy = false
+	d.open.Set(true)
+	bump(d.rev)
 }
 
 // startRename asks for a new name for the listener's playlist pl.
 func (a *app) startRename(pl *music.Playlist) {
-	a.naming = nameDialog{open: true, name: pl.Name, rename: pl.ID}
+	d := &a.naming
+	d.name.Set(pl.Name)
+	d.rename = pl.ID
+	d.add = nil
+	d.busy = false
+	d.open.Set(true)
+	bump(d.rev)
 }
 
 // submitName makes the playlist named, or renames one: at once in the app,
 // as its source may refuse, when renaming.
 func (a *app) submitName() {
 	d := &a.naming
-	name := strings.TrimSpace(d.name)
+	name := strings.TrimSpace(d.name.Peek())
 	lib := a.library
 	if name == "" || d.busy {
 		return
 	}
 	if d.rename != "" {
 		id := d.rename
-		d.open = false
+		d.open.Set(false)
 		pl := a.editable(id)
 		if pl == nil || pl.Name == name {
 			return
@@ -194,20 +213,24 @@ func (a *app) submitName() {
 		return
 	}
 	d.busy = true
+	bump(d.rev)
 	add := d.add
 	go func() {
 		pl, err := answered(lib.src.CreatePlaylist(name))
 		a.post(func() {
 			a.naming.busy = false
+			bump(a.naming.rev)
 			if err != nil {
 				a.actionFailed(lib, err, T("Couldn't create the playlist. Try again later."))
 				return
 			}
-			a.naming.open = false
+			a.naming.open.Set(false)
 			pl.Mine = true
 			lib.mine = slices.Insert(slices.Clone(lib.mine), 0, *pl)
 			pl.Tracks = nil
 			lib.playlists[pl.ID] = pl
+			bump(lib.mineRev)
+			bump(lib.plRev)
 			a.open(route{page: pagePlaylist, src: lib.id, id: pl.ID})
 			if add != nil {
 				a.addTo(lib, pl.ID, add)
@@ -218,7 +241,11 @@ func (a *app) submitName() {
 
 // confirmDelete asks whether to delete the listener's playlist pl.
 func (a *app) confirmDelete(pl *music.Playlist) {
-	a.deleting = deleteDialog{open: true, id: pl.ID, name: pl.Name}
+	d := &a.deleting
+	d.id = pl.ID
+	d.name = pl.Name
+	d.open.Set(true)
+	bump(d.rev)
 }
 
 // deleteChosen deletes the playlist the dialog asked about: at once from
@@ -227,21 +254,24 @@ func (a *app) confirmDelete(pl *music.Playlist) {
 func (a *app) deleteChosen() {
 	id := a.deleting.id
 	lib := a.library
-	a.deleting.open = false
+	a.deleting.open.Set(false)
 	i := slices.IndexFunc(lib.mine, func(pl music.Playlist) bool { return pl.ID == id })
 	if i < 0 {
 		return
 	}
 	pl := lib.mine[i]
 	lib.mine = slices.Delete(slices.Clone(lib.mine), i, i+1)
+	bump(lib.mineRev)
 	// Leave no way back to its page, and leave it for the page before.
 	gone := func(r route) bool { return r.page == pagePlaylist && r.src == lib.id && r.id == id }
 	a.history = slices.DeleteFunc(a.history, gone)
 	a.forward = slices.DeleteFunc(a.forward, gone)
-	if gone(a.route) {
+	bump(a.historyRev)
+	if gone(a.route.Peek()) {
 		r := route{page: pageHome, src: lib.id}
 		if n := len(a.history); n > 0 {
 			r, a.history = a.history[n-1], a.history[:n-1]
+			bump(a.historyRev)
 		}
 		a.show(r)
 	}
@@ -250,11 +280,13 @@ func (a *app) deleteChosen() {
 		a.post(func() {
 			if err != nil {
 				lib.mine = slices.Insert(slices.Clone(lib.mine), min(i, len(lib.mine)), pl)
+				bump(lib.mineRev)
 				a.actionFailed(lib, err, T("Couldn't delete the playlist. Try again later."))
 				return
 			}
 			delete(lib.playlists, id)
-			a.toast = T("Playlist deleted")
+			bump(lib.plRev)
+			a.toast.Set(T("Playlist deleted"))
 		})
 	}()
 }
@@ -268,6 +300,8 @@ func (l *library) setPlaylistName(id, name string) {
 	if pl := l.playlists[id]; pl != nil {
 		pl.Name = name
 	}
+	bump(l.mineRev)
+	bump(l.plRev)
 }
 
 // addTo adds tr to the listener's playlist pid; a toast says how it went.
@@ -280,7 +314,7 @@ func (a *app) addTo(lib *library, pid string, tr *music.Track) {
 				a.actionFailed(lib, err, T("Couldn't add it to the playlist. Try again later."))
 				return
 			}
-			a.toast = T("Added to the playlist")
+			a.toast.Set(T("Added to the playlist"))
 			a.playlistChanged(lib, pid)
 		})
 	}()
@@ -296,6 +330,7 @@ func (a *app) removeFrom(lib *library, pid string, tr *music.Track) {
 		// A new list: the player may be playing the old one.
 		before = pl.Tracks
 		pl.Tracks = slices.DeleteFunc(slices.Clone(before), func(t music.Track) bool { return t.ID == id })
+		bump(lib.plRev)
 	}
 	go func() {
 		err := lib.src.RemoveFromPlaylist(pid, []string{id})
@@ -303,6 +338,7 @@ func (a *app) removeFrom(lib *library, pid string, tr *music.Track) {
 			if err != nil {
 				if pl != nil && lib.playlists[pid] == pl {
 					pl.Tracks = before
+					bump(lib.plRev)
 				}
 				a.actionFailed(lib, err, T("Couldn't remove it from the playlist. Try again later."))
 				return
@@ -330,12 +366,14 @@ func (a *app) moveTrack(lib *library, pid string, tr *music.Track, by int) {
 	moved := slices.Clone(before)
 	moved[from], moved[to] = moved[to], moved[from]
 	pl.Tracks = moved
+	bump(lib.plRev)
 	go func() {
 		err := lib.src.MovePlaylistTrack(pid, from, to)
 		a.post(func() {
 			if err != nil {
 				if lib.playlists[pid] == pl {
 					pl.Tracks = before
+					bump(lib.plRev)
 				}
 				a.actionFailed(lib, err, T("Couldn't move the song. Try again later."))
 			}
@@ -356,8 +394,10 @@ func (a *app) playlistItems(m *ui.Menu, tr *music.Track, pid string) {
 	if lib.can("addToPlaylist") {
 		m.Separator()
 		m.Submenu(T("Add to Playlist"), func(m *ui.Menu) {
-			if lib.can("createPlaylist") && lib == a.library && m.Item(T("New Playlist…")).Chosen() {
-				a.newPlaylist(tr)
+			if lib.can("createPlaylist") && lib == a.library {
+				m.Item(T("New Playlist…")).OnClick(func() {
+					a.newPlaylist(tr)
+				})
 			}
 			var to []*music.Playlist
 			for i := range lib.mine {
@@ -369,85 +409,117 @@ func (a *app) playlistItems(m *ui.Menu, tr *music.Track, pid string) {
 				m.Separator()
 			}
 			for _, pl := range to {
-				if m.Item(pl.Name).Chosen() {
+				pl := pl
+				m.Item(pl.Name).OnClick(func() {
 					a.addTo(lib, pl.ID, tr)
-				}
+				})
 			}
 		})
 	}
 	if !editing {
 		return
 	}
-	if lib.can("removeFromPlaylist") && m.Item(T("Remove from Playlist")).Chosen() {
-		a.removeFrom(lib, pid, tr)
+	if lib.can("removeFromPlaylist") {
+		m.Item(T("Remove from Playlist")).OnClick(func() {
+			a.removeFrom(lib, pid, tr)
+		})
 	}
 	if lib.can("movePlaylistTrack") && mine != nil {
 		at := slices.IndexFunc(mine.Tracks, func(t music.Track) bool { return t.ID == tr.ID })
-		if at > 0 && m.Item(T("Move Up")).Chosen() {
-			a.moveTrack(lib, pid, tr, -1)
+		if at > 0 {
+			m.Item(T("Move Up")).OnClick(func() {
+				a.moveTrack(lib, pid, tr, -1)
+			})
 		}
-		if at >= 0 && at+1 < len(mine.Tracks) && m.Item(T("Move Down")).Chosen() {
-			a.moveTrack(lib, pid, tr, 1)
+		if at >= 0 && at+1 < len(mine.Tracks) {
+			m.Item(T("Move Down")).OnClick(func() {
+				a.moveTrack(lib, pid, tr, 1)
+			})
 		}
 	}
 }
 
 // playlistNameDialog asks for the name of a playlist to make, or a new
 // name for one.
-func (a *app) playlistNameDialog(c *ui.Context) {
+func (a *app) playlistNameDialog() {
 	p := a.pal
 	d := &a.naming
-	ui.DialogBase(c.Key("playlist-name"), &d.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
-		panel.Width(360).Padding(24).Radius(18).Gap(16).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.4)).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
-		title, action := T("New Playlist"), T("Create")
-		if d.rename != "" {
-			title, action = T("Rename Playlist"), T("Save")
-		}
-		if d.busy {
-			action = T("Creating…")
-		}
-		ui.Text(c, title).FontSize(17).FontWeight(700)
-		in := ui.TextInput(c.Key("name"), &d.name).Placeholder(T("Playlist Name")).Label(T("Playlist Name")).FontSize(14).AutoFocus()
-		if in.Submitted() {
+	ui.DialogBase(d.open, func(backdrop, panel ui.Element) {
+		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
+		panel.Key("playlist-name").Style(
+			style.Width(360), style.Padding(24), style.Radius(18), style.Gap(16),
+			style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline),
+			style.Shadow(style.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -12, Color: style.RGBA(0, 0, 0, 0.4)}),
+			dialogAnim,
+			style.Enter(style.Opacity(0), style.Scale(0.94)),
+			style.Exit(style.Opacity(0), style.Scale(0.96)),
+		)
+		ui.Text(func() string {
+			d.rev.Get()
+			if d.rename != "" {
+				return T("Rename Playlist")
+			}
+			return T("New Playlist")
+		}).Style(style.FontSize(17), style.FontWeight(700))
+		ui.TextInput(d.name).Placeholder(T("Playlist Name")).OnSubmit(func() {
 			a.submitName()
-		}
-		ui.Row(c).Gap(10).Justify(ui.End).Children(func() {
-			if pillButton(c.Key("cancel"), nil, T("Cancel"), p.hover.Over(p.bg), p.text).Clicked() {
-				d.open = false
-			}
-			ok := pillButton(c.Key("ok"), nil, action, p.accent, p.onAccent)
-			if strings.TrimSpace(d.name) == "" {
-				ok.Disabled(true).Opacity(0.5)
-			}
-			if ok.Clicked() {
+		}).Key("name").Label(T("Playlist Name")).Style(style.FontSize(14)).AutoFocus()
+		ui.Row().Style(style.Gap(10), style.Justify(style.End)).Children(func() {
+			pillButton(nil, T("Cancel"), p.subtle, p.text).Key("cancel").OnClick(func() {
+				d.open.Set(false)
+			})
+			blank := ui.NewMemo(func() bool { return strings.TrimSpace(d.name.Get()) == "" })
+			ok := pillButtonDyn(nil, func() string {
+				d.rev.Get()
+				if d.busy {
+					return T("Creating…")
+				}
+				if d.rename != "" {
+					return T("Save")
+				}
+				return T("Create")
+			}, p.accent, p.onAccent).Key("submit").Disabled(blank).Style(
+				ui.LiveOpacity(func() float32 {
+					if blank.Get() {
+						return 0.5
+					}
+					return 1
+				}),
+			)
+			ok.OnClick(func() {
 				a.submitName()
-			}
+			})
 		})
 	})
 }
 
 // deletePlaylistDialog asks whether to delete a playlist, which can't be
 // undone.
-func (a *app) deletePlaylistDialog(c *ui.Context) {
+func (a *app) deletePlaylistDialog() {
 	p := a.pal
 	d := &a.deleting
-	ui.DialogBase(c.Key("playlist-delete"), &d.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
-		panel.Width(360).Padding(24).Radius(18).Gap(8).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.4)).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.94}, Exit: &ui.Motion{Scale: 0.96}})
-		ui.Text(c, T("Delete Playlist")).FontSize(17).FontWeight(700)
-		ui.Text(c, Tf("Delete the playlist “%s”? This can't be undone.", d.name)).FontSize(13).TextColor(p.muted).LineHeight(1.45)
-		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0, 0).Children(func() {
-			if pillButton(c.Key("cancel"), nil, T("Cancel"), p.hover.Over(p.bg), p.text).Clicked() {
-				d.open = false
-			}
-			if pillButton(c.Key("ok"), nil, T("Delete"), p.accent, p.onAccent).Clicked() {
+	ui.DialogBase(d.open, func(backdrop, panel ui.Element) {
+		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
+		panel.Key("playlist-delete").Style(
+			style.Width(360), style.Padding(24), style.Radius(18), style.Gap(8),
+			style.Background(p.bg), style.BorderWidth(1), style.BorderColor(p.hairline),
+			style.Shadow(style.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -12, Color: style.RGBA(0, 0, 0, 0.4)}),
+			dialogAnim,
+			style.Enter(style.Opacity(0), style.Scale(0.94)),
+			style.Exit(style.Opacity(0), style.Scale(0.96)),
+		)
+		ui.Text(T("Delete Playlist")).Style(style.FontSize(17), style.FontWeight(700))
+		ui.Text(func() string {
+			d.rev.Get()
+			return Tf("Delete the playlist “%s”? This can't be undone.", d.name)
+		}).Style(style.FontSize(13), style.TextColor(p.muted), style.LineHeight(1.45))
+		ui.Row().Style(style.Gap(10), style.Justify(style.End), style.Margin(8, 0, 0, 0)).Children(func() {
+			pillButton(nil, T("Cancel"), p.subtle, p.text).Key("cancel").OnClick(func() {
+				d.open.Set(false)
+			})
+			pillButton(nil, T("Delete"), p.accent, p.onAccent).Key("delete").OnClick(func() {
 				a.deleteChosen()
-			}
+			})
 		})
 	})
 }

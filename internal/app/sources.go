@@ -5,6 +5,8 @@ import (
 	"log"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"mygo-music/internal/i18n"
 	"mygo-music/internal/local"
 	"mygo-music/internal/music"
@@ -109,12 +111,46 @@ type library struct {
 
 	savedAlbums      []music.Album
 	savedAlbumsPaged paged
+
+	// Reactive revision signals bumped when each area of the library updates.
+	accountRev *ui.Signal[int]
+	mineRev    *ui.Signal[int]
+	homeRev    *ui.Signal[int]
+	likedRev   *ui.Signal[int]
+	plRev      *ui.Signal[int]
+	pageRev    *ui.Signal[int]
 }
 
 func newLibrary(src music.Source) *library {
-	lib := &library{id: src.Info().ID, src: src, caps: probeCaps(src)}
+	lib := &library{
+		id:         src.Info().ID,
+		src:        src,
+		caps:       probeCaps(src),
+		accountRev: ui.NewSignal(0),
+		mineRev:    ui.NewSignal(0),
+		homeRev:    ui.NewSignal(0),
+		likedRev:   ui.NewSignal(0),
+		plRev:      ui.NewSignal(0),
+		pageRev:    ui.NewSignal(0),
+	}
 	lib.forget()
 	return lib
+}
+
+// trimCache caps a page cache map to limit entries, always preserving keep.
+func trimCache[K comparable, V any](m map[K]V, limit int, keep K) {
+	if len(m) <= limit {
+		return
+	}
+	for k := range m {
+		if k == keep {
+			continue
+		}
+		delete(m, k)
+		if len(m) <= limit {
+			return
+		}
+	}
 }
 
 // forget drops what was loaded of the source, whose answers may have changed.
@@ -134,6 +170,9 @@ func (l *library) forget() {
 	l.savedAlbums, l.savedAlbumsPaged = nil, paged{}
 	l.subscribed, l.subscribedOnce = nil, false
 	l.stations, l.stationsOnce = nil, false
+	bump(l.likedRev)
+	bump(l.plRev)
+	bump(l.pageRev)
 }
 
 // can reports whether the source does what's named.
@@ -204,10 +243,11 @@ func (a *app) activate(lib *library) {
 		return
 	}
 	a.library = lib
+	a.libSig.Set(lib)
 	a.settings.Source = lib.id
 	a.settings.save()
 	a.dismissSuggestions()
-	a.accountOpen = false
+	a.accountOpen.Set(false)
 	a.startLibrary(lib)
 }
 
@@ -216,6 +256,23 @@ func (a *app) switchSource(id string) {
 	if lib := a.libOf(id); lib != nil && lib != a.library {
 		a.open(route{page: pageHome, src: id})
 	}
+}
+
+// leaveSource makes the first source on the active one, as the one active was
+// turned off or removed: on the Plugins page, where that's done, the page stays,
+// now of that source; elsewhere, its Home shows.
+func (a *app) leaveSource() {
+	next := a.libs[0]
+	r := a.route.Peek()
+	if r.page != pagePlugins || a.nowPlaying.Peek() {
+		a.switchSource(next.id)
+		return
+	}
+	a.activate(next)
+	// Still the page it was, scrolled as it was.
+	r.src = next.id
+	a.route.Set(r)
+	a.scrolled = r
 }
 
 // errNoAnswer stands for a source that answered nothing where it had to answer
@@ -239,6 +296,7 @@ func (a *app) problem(lib *library, err error, msg string) string {
 	switch {
 	case errors.Is(err, music.ErrSignIn):
 		lib.needsSignIn = true
+		bump(lib.accountRev)
 		if !lib.askedSignIn {
 			lib.askedSignIn = true
 			a.promptSignIn(lib)
@@ -246,9 +304,10 @@ func (a *app) problem(lib *library, err error, msg string) string {
 		return Tf("Sign in to %s to see this", lib.name())
 	case errors.Is(err, music.ErrSetup):
 		lib.needsSetup, lib.setupReason = true, music.Reason(err)
+		bump(lib.accountRev)
 		if !lib.askedSetup {
 			lib.askedSetup = true
-			a.openSourceSettings()
+			a.openPlugins()
 		}
 		if lib.setupReason != "" {
 			return lib.setupReason
@@ -269,9 +328,10 @@ func (a *app) actionFailed(lib *library, err error, msg string) {
 		a.promptSignIn(lib)
 	case errors.Is(err, music.ErrSetup):
 		lib.needsSetup, lib.setupReason = true, music.Reason(err)
-		a.openSourceSettings()
+		bump(lib.accountRev)
+		a.openPlugins()
 	default:
-		a.toast = msg
+		a.toast.Set(msg)
 	}
 }
 
@@ -291,7 +351,7 @@ func (a *app) libraryChanged(lib *library) {
 	was := *lib
 	lib.forget()
 	lib.home, lib.browses, lib.liked = was.home, was.browses, was.liked
-	if r := a.route; r.src == lib.id {
+	if r := a.route.Peek(); r.src == lib.id {
 		switch r.page {
 		case pagePlaylist:
 			if pl := was.playlists[r.id]; pl != nil {
@@ -313,15 +373,16 @@ func (a *app) libraryChanged(lib *library) {
 			lib.likedList, lib.likedPaged = was.likedList, was.likedPaged
 		}
 	}
+	cur := a.route.Peek()
 	for page := range lib.browses {
-		if a.route.page != pageBrowse || a.route.id != page || a.route.src != lib.id {
+		if cur.page != pageBrowse || cur.id != page || cur.src != lib.id {
 			delete(lib.browses, page)
 		}
 	}
 	a.loadMine(lib)
 	a.loadHome(lib)
-	if a.route.src == lib.id {
-		a.reload(a.route)
+	if cur.src == lib.id {
+		a.reload(cur)
 	}
 }
 

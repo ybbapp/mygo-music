@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mygo-music/internal/music"
 )
@@ -14,6 +15,7 @@ import (
 type settingEdit struct {
 	source string
 	value  string
+	val    *ui.Signal[string]
 	saving bool
 	failed bool
 }
@@ -21,7 +23,7 @@ type settingEdit struct {
 // typedSourceSetting reports whether the metadata can safely use a native
 // control. Unsupported metadata or an unrecognized boolean keeps the existing
 // text editor instead of silently normalizing a saved value.
-func (a *app) typedSourceSetting(c *ui.Context, lib *library, st music.Setting, p palette) bool {
+func (a *app) typedSourceSetting(lib *library, st music.Setting, p palette) bool {
 	source := lib.src.Setting(st.Key)
 	switch st.Type {
 	case "password":
@@ -40,83 +42,142 @@ func (a *app) typedSourceSetting(c *ui.Context, lib *library, st music.Setting, 
 		a.settingEdits = map[string]*settingEdit{}
 	}
 	key := lib.id + "\x00" + st.Key
-	draft := a.settingEdits[key]
-	if draft == nil || !draft.saving && !draft.failed && draft.value == draft.source && source != draft.source {
-		draft = &settingEdit{source: source, value: source}
-		a.settingEdits[key] = draft
+	getDraft := func() *settingEdit {
+		src := lib.src.Setting(st.Key)
+		d := a.settingEdits[key]
+		if d == nil || (!d.saving && !d.failed && d.value == d.source && src != d.source) {
+			d = &settingEdit{source: src, value: src, val: ui.NewSignal(src)}
+			a.settingEdits[key] = d
+		}
+		if d.val == nil {
+			d.val = ui.NewSignal(d.value)
+		}
+		return d
 	}
-	ui.Column(c).Gap(4).Children(func() {
-		changed := false
+	draft := getDraft()
+	savingFn := func() bool {
+		a.settingEditsRev.Get()
+		return getDraft().saving
+	}
+
+	ui.Column().Key(st.Key).Style(s.Gap(4)).Children(func() {
 		switch st.Type {
 		case "boolean":
-			on := draft.value == "true"
-			ui.Row(c).Gap(10).Children(func() {
-				if ui.Switch(c.Key("value"), &on).Label(st.Label).Disabled(draft.saving).Changed() {
-					draft.value = strconv.FormatBool(on)
-					changed = true
-				}
+			on := ui.NewSignal(draft.value == "true")
+			ui.Watch(func() bool {
+				a.settingEditsRev.Get()
+				return getDraft().value == "true"
+			}, func(v, _ bool) { on.Set(v) })
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Switch(on, "").Key("value").Label(st.Label).Disabled(savingFn).OnChange(func() {
+					d := getDraft()
+					d.value = strconv.FormatBool(on.Peek())
+					d.val.Set(d.value)
+					a.keepTypedSetting(lib, st.Key, d)
+				})
 				// Label is accessibility metadata, not the switch's visible text.
-				ui.Text(c, st.Label).FontSize(12.5).FontWeight(500)
+				ui.Text(st.Label).Style(s.FontSize(12.5), s.FontWeight(500))
 			})
 		case "select":
-			ui.Text(c, st.Label).FontSize(12.5).FontWeight(500)
-			names := make([]string, 0, len(st.Options)+1)
-			chosen := ""
-			found := false
-			for _, option := range st.Options {
-				names = append(names, option.Label)
-				if option.Value == draft.value {
-					chosen, found = option.Label, true
-				}
-			}
-			if !found {
-				// Keep an unlisted legacy value visible and untouched until the
-				// listener deliberately chooses one of the declared options.
-				chosen = fmt.Sprintf("%s [%s]", T("Current value"), draft.value)
-				for slices.Contains(names, chosen) {
-					chosen += " "
-				}
-				names = append([]string{chosen}, names...)
-			}
-			if ui.Select(c.Key("value"), &chosen, names).AlignSelf(ui.Start).MaxWidthPercent(100).Label(st.Label).Disabled(draft.saving).Changed() {
+			ui.Text(st.Label).Style(s.FontSize(12.5), s.FontWeight(500))
+			buildOptions := func(val string) ([]string, string) {
+				names := make([]string, 0, len(st.Options)+1)
+				chosen := ""
+				found := false
 				for _, option := range st.Options {
-					if chosen == option.Label {
-						draft.value = option.Value
-						changed = true
+					names = append(names, option.Label)
+					if option.Value == val {
+						chosen, found = option.Label, true
+					}
+				}
+				if !found {
+					// Keep an unlisted legacy value visible and untouched until the
+					// listener deliberately chooses one of the declared options.
+					chosen = fmt.Sprintf("%s [%s]", T("Current value"), val)
+					for slices.Contains(names, chosen) {
+						chosen += " "
+					}
+					names = append([]string{chosen}, names...)
+				}
+				return names, chosen
+			}
+			initNames, initChosen := buildOptions(draft.value)
+			chosenSig := ui.NewSignal(initChosen)
+			namesMemo := ui.NewMemoFunc(func() []string {
+				a.settingEditsRev.Get()
+				names, _ := buildOptions(getDraft().value)
+				return names
+			}, slices.Equal)
+			ui.Watch(func() string {
+				a.settingEditsRev.Get()
+				_, ch := buildOptions(getDraft().value)
+				return ch
+			}, func(v, _ string) { chosenSig.Set(v) })
+			_ = initNames
+			ui.Select(chosenSig, namesMemo).Key("value").Style(s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100))).Label(st.Label).Disabled(savingFn).OnChange(func() {
+				v := chosenSig.Peek()
+				d := getDraft()
+				for _, option := range st.Options {
+					if v == option.Label {
+						d.value = option.Value
+						d.val.Set(option.Value)
+						a.keepTypedSetting(lib, st.Key, d)
 						break
 					}
 				}
-			}
+			})
 		case "password":
-			ui.Text(c, st.Label).FontSize(12.5).FontWeight(500)
-			ui.TextInput(c.Key("value"), &draft.value).AlignSelf(ui.Start).Width(320).MaxWidthPercent(100).Label(st.Label).FontSize(13).Password().Disabled(draft.saving)
-		}
-		if changed {
-			a.keepTypedSetting(lib, st.Key, draft)
-		}
-		if st.Type == "password" || draft.failed {
-			ui.Row(c).Gap(8).Children(func() {
-				dirty := draft.failed || draft.value != draft.source
-				if ui.Button(c.Key("save"), T("Save changes")).Disabled(draft.saving || !dirty).Clicked() {
-					a.keepTypedSetting(lib, st.Key, draft)
-				}
-				if ui.Button(c.Key("discard"), T("Discard changes")).Disabled(draft.saving || !dirty).Clicked() {
-					if draft.failed {
-						// A source can change memory before persistence fails. Restore
-						// the previous value through SetSetting, not just the editor.
-						draft.value = draft.source
-						a.keepTypedSetting(lib, st.Key, draft)
-					} else {
-						delete(a.settingEdits, key)
-					}
-				}
+			ui.Text(st.Label).Style(s.FontSize(12.5), s.FontWeight(500))
+			pwSig := ui.NewSignal(draft.value)
+			ui.Watch(func() string {
+				a.settingEditsRev.Get()
+				return getDraft().value
+			}, func(v, _ string) { pwSig.Set(v) })
+			ui.TextInput(pwSig).Password(true).Key("value").
+				Style(s.AlignSelf(s.Start), s.Width(320), s.MaxWidth(s.Percent(100)), s.FontSize(13)).
+				Label(st.Label).Disabled(savingFn).OnChange(func() {
+				d := getDraft()
+				d.value = pwSig.Peek()
+				d.val.Set(d.value)
+				bump(a.settingEditsRev)
 			})
 		}
+
+		showActions := ui.NewMemo(func() bool {
+			a.settingEditsRev.Get()
+			return st.Type == "password" || getDraft().failed
+		})
+		ui.Show(showActions.Get, func() {
+			disabled := ui.NewMemo(func() bool {
+				a.settingEditsRev.Get()
+				d := getDraft()
+				dirty := d.failed || d.value != d.source
+				return d.saving || !dirty
+			})
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.Button(T("Save changes")).Key("save").Disabled(disabled.Get).OnClick(func() {
+					a.keepTypedSetting(lib, st.Key, getDraft())
+				})
+				ui.Button(T("Discard changes")).Key("discard").Disabled(disabled.Get).OnClick(func() {
+					d := getDraft()
+					if d.failed {
+						// A source can change memory before persistence fails. Restore
+						// the previous value through SetSetting, not just the editor.
+						d.value = d.source
+						d.val.Set(d.source)
+						a.keepTypedSetting(lib, st.Key, d)
+					} else {
+						delete(a.settingEdits, key)
+						bump(a.settingEditsRev)
+					}
+				})
+			})
+		})
 		if st.Help != "" {
-			ui.Text(c, st.Help).FontSize(11.5).TextColor(p.muted).LineHeight(1.4)
+			ui.Text(st.Help).Style(s.FontSize(11.5), s.TextColor(p.muted), s.LineHeight(1.4))
 		}
 		if st.Link != "" {
-			ui.RichText(c).FontSize(11.5).Children(func() { ui.Link(c, st.Link, st.Link) })
+			ui.RichText(func() { ui.Link(st.Link, st.Link) }).Style(s.FontSize(11.5))
 		}
 	})
 	return true
@@ -142,11 +203,13 @@ func (a *app) keepTypedSetting(lib *library, key string, draft *settingEdit) {
 		return
 	}
 	draft.saving = true
+	bump(a.settingEditsRev)
 	value := draft.value
 	a.saveSetting(lib, key, value, func(err error) {
 		draft.saving, draft.failed = false, err != nil
 		if err == nil {
 			draft.source = value
 		}
+		bump(a.settingEditsRev)
 	})
 }

@@ -39,17 +39,14 @@ func (a *app) measureCache() {
 	go func() {
 		n := cache.Size()
 		a.post(func() {
-			a.cacheUsed = n
-			if a.settingsWin != nil {
-				a.settingsWin.Invalidate()
-			}
+			a.cacheUsed.Set(n)
 		})
 	}()
 }
 
 func (a *app) clearCache() {
 	if cache := a.pl.Cache; cache != nil {
-		a.cacheUsed = 0
+		a.cacheUsed.Set(0)
 		go func() {
 			cache.Clear()
 			a.measureCache()
@@ -59,7 +56,7 @@ func (a *app) clearCache() {
 
 // cacheUsage says how much the cache takes, once measured.
 func (a *app) cacheUsage() string {
-	switch n := a.cacheUsed; {
+	switch n := a.cacheUsed.Peek(); {
 	case n < 0:
 		return T("Measuring the space used…")
 	case n >= 1<<30:

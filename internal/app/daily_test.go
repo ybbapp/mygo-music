@@ -29,16 +29,16 @@ func TestFeatureCardOpens(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route != (route{page: pageSection, src: "fake", query: "0"}) {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageSection, src: "fake", query: "0"}) {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 	if _, ok := tt.Find("三"); !ok {
 		t.Error("its page doesn't list the songs")
 	}
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
-	if a.route.page != pageHome {
-		t.Errorf("back went to %+v", a.route)
+	if a.route.Peek().page != pageHome {
+		t.Errorf("back went to %+v", a.route.Peek())
 	}
 
 	a = featureApp("more")
@@ -47,8 +47,8 @@ func TestFeatureCardOpens(t *testing.T) {
 	if err := tt.Click("For You"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route != (route{page: pageBrowse, src: "fake", id: "more"}) {
-		t.Errorf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageBrowse, src: "fake", id: "more"}) {
+		t.Errorf("opened %+v", a.route.Peek())
 	}
 }
 
@@ -62,8 +62,8 @@ func TestFeatureCardPlays(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if cur := a.pl.Current(); cur == nil || cur.ID != "1" || len(a.pl.Queue()) != 3 || a.route.page != pageHome {
-		t.Fatalf("playing %+v of %d on %+v", cur, len(a.pl.Queue()), a.route)
+	if cur := a.pl.Current(); cur == nil || cur.ID != "1" || len(a.pl.Queue()) != 3 || a.route.Peek().page != pageHome {
+		t.Fatalf("playing %+v of %d on %+v", cur, len(a.pl.Queue()), a.route.Peek())
 	}
 	// Under the pointer, it pauses what plays.
 	if err := tt.Click("Pause"); err != nil {

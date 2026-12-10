@@ -4,6 +4,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lyrics"
@@ -85,24 +86,60 @@ func (a *app) quietComment(tr *music.Track, lines []lyrics.Line, loaded bool, po
 	return nil, 0
 }
 
-// quietShown returns how far a hot comment has come in on el, the
-// lyrics, from 0 to 1, keeping it to show as it goes, and whether one
-// shows now.
-func (a *app) quietShown(c *ui.Context, el ui.Element, tr *music.Track, lines []lyrics.Line, loaded bool) (float32, bool) {
+// quietView is the reactive state of a hot comment over the lyrics or stage.
+type quietView struct {
+	dim   *ui.Animated
+	quiet *ui.Signal[bool]
+	cm    *ui.Signal[*music.Comment]
+}
+
+// quietShown tracks how far a hot comment has come in over the lyrics,
+// from 0 to 1, keeping it to show as it goes, and whether one shows now.
+func (a *app) quietShown(tr *music.Track, linesFn func() ([]lyrics.Line, bool)) quietView {
+	c := ui.Current()
 	pl := a.pl
-	cm, next := a.quietComment(tr, lines, loaded, pl.Position())
-	if pl.Playing() && next > 0 {
-		c.After(next + 20*time.Millisecond)
+	quiet := ui.NewSignal(false).OwnedWrite()
+	cmSig := ui.NewSignal[*music.Comment](nil).OwnedWrite()
+	tick := ui.NewSignal(0).OwnedWrite()
+
+	type snap struct {
+		cm      *music.Comment
+		next    time.Duration
+		playing bool
 	}
-	to := float32(0)
-	if cm != nil {
-		to = 1
-	}
-	dim := el.AnimateTo("quiet", to, ui.Animation{Duration: 600 * time.Millisecond})
-	if cm != nil {
-		a.quiet.cm = cm
-	}
-	return dim, cm != nil
+	ui.Watch(func() snap {
+		lines, loaded := linesFn()
+		if a.comments.rev != nil {
+			a.comments.rev.Get()
+		}
+		a.settingsRev.Get()
+		playing := a.ps.playing.Get()
+		a.ps.seekRev.Get()
+		tick.Get()
+		cm, next := a.quietComment(tr, lines, loaded, pl.Position())
+		return snap{cm: cm, next: next, playing: playing}
+	}, func(st, _ snap) {
+		quiet.Set(st.cm != nil)
+		if st.cm != nil {
+			a.quiet.cm = st.cm
+			cmSig.Set(st.cm)
+		}
+		if st.playing && st.next > 0 {
+			cancel := c.After(st.next+20*time.Millisecond, func() {
+				tick.Set(tick.Peek() + 1)
+			})
+			ui.OnCleanup(cancel)
+		}
+	})
+
+	dim := ui.AnimateTo(func() float32 {
+		if quiet.Get() {
+			return 1
+		}
+		return 0
+	}, ui.Animation{Duration: 600 * time.Millisecond})
+
+	return quietView{dim: dim, quiet: quiet, cm: cmSig}
 }
 
 // quietFaded is how much of the lyrics shows under a hot comment.
@@ -110,71 +147,87 @@ const quietFaded = 0.06
 
 // quietUnder fades e, the lyrics, under a hot comment as far in as dim,
 // and hides it once the comment is all in.
-func quietUnder(e ui.Element, dim float32) ui.Element {
-	if dim > 0.98 {
-		e.Invisible()
-	} else if dim > 0.01 {
-		e.Opacity(1 - (1-quietFaded)*dim)
-	}
-	return e
+func quietUnder(e ui.Element, dim *ui.Animated) ui.Element {
+	return e.Style(
+		s.Invisible(func() bool { return dim.Get() > 0.98 }),
+		ui.LiveOpacity(func() float32 {
+			d := dim.Get()
+			if d <= 0.01 {
+				return 1
+			}
+			return 1 - (1-quietFaded)*d
+		}),
+	)
 }
 
 // quietCard shows the hot comment kept, top down the pane, as far in as
 // dim.
-func (a *app) quietCard(c *ui.Context, dim, top float32) {
-	a.hotCard(c, dim, 22, func(card ui.Element) { card.Absolute().Top(top).Left(0).Right(24) })
+func (a *app) quietCard(q quietView, top func() s.Length) {
+	a.hotCard(q, func() float32 { return 22 }, func(card ui.Element) {
+		card.Style(s.Position(s.Absolute), s.Top(top), s.Left(0), s.Right(24))
+	})
 }
 
 // stageQuiet shows the hot comment kept in the middle of the stage, w
 // wide, its lines sung at f, as far in as dim.
-func (a *app) stageQuiet(c *ui.Context, dim, f, w float32) {
-	if dim <= 0.01 || a.quiet.cm == nil {
-		return
-	}
-	ui.Column(c.Key("quiet-stage")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
-		a.hotCard(c, dim, min(34, max(24, f*0.55)), func(card ui.Element) { card.Width(min(760, w*0.6)) })
+func (a *app) stageQuiet(q quietView, f, w func() float32) {
+	ui.Show(func() bool { return q.dim.Get() > 0.01 && q.cm.Get() != nil }, func() {
+		ui.Column().Key("quiet-stage").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center)).PassThrough(true).Children(func() {
+			a.hotCard(q, func() float32 { return min(34, max(24, f()*0.55)) }, func(card ui.Element) {
+				card.Style(s.Width(func() s.Length { return s.Length(min(760, w()*0.6)) }))
+			})
+		})
 	})
 }
 
 // hotCard shows the hot comment kept, its words at size, as far in as dim;
 // place puts it where it goes.
-func (a *app) hotCard(c *ui.Context, dim, size float32, place func(ui.Element)) {
-	cm := a.quiet.cm
-	if dim <= 0.01 || cm == nil {
-		return
-	}
-	card := ui.ButtonBase(c.Key("quiet")).Column().AlignItems(ui.Start).
-		Padding(16, 12).Gap(14).Radius(14).FocusRing(false).Label(T("View Comments"))
-	place(card)
-	// Each comment rises in on its own as it takes the last one's place.
-	seen := ui.Local(card, "seen", func() string { return "" })
-	if *seen != cm.ID {
-		*seen = cm.ID
-		card.Jump("in", 0)
-	}
-	in := card.AnimateTo("in", 1, ui.Animation{Spring: ui.SpringOptions{Duration: 700 * time.Millisecond, Bounce: 0.1}})
-	card.Opacity(min(dim, max(0, in))).Translate(0, (1-in)*16)
-	if card.Hovered() {
-		card.Background(white.Alpha(0.06))
-	}
-	card.Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).TextColor(white.Alpha(0.5)).Children(func() {
-			ui.Icon(c, iconComment).Size(14, 14)
-			ui.Text(c, T("Top Comment")).FontSize(12.5).FontWeight(700).LetterSpacing(0.6)
-		})
-		ui.Text(c, cm.Text).FontSize(size).FontWeight(600).LineHeight(1.5).TextColor(white.Alpha(0.92)).MaxLines(6)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			a.avatar(c, cm.AvatarURL, 22, white.Alpha(0.1))
-			ui.Text(c, cm.Author).FontSize(13).TextColor(white.Alpha(0.6)).SingleLine().Shrink(1).MinWidth(0)
-			if cm.Likes > 0 {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Margin(0, 0, 0, 6).TextColor(white.Alpha(0.45)).Children(func() {
-					ui.Icon(c, iconThumb).Size(13, 13)
-					ui.Text(c, count(cm.Likes)).FontSize(12).FontFeatures("tnum")
-				})
+func (a *app) hotCard(q quietView, size func() float32, place func(ui.Element)) {
+	ui.Show(func() bool { return q.dim.Get() > 0.01 && q.cm.Get() != nil }, func() {
+		// Each comment rises in on its own as it takes the last one's place.
+		in := ui.NewAnimated(0, ui.Animation{Spring: ui.SpringOptions{Duration: 700 * time.Millisecond, Bounce: 0.1}})
+		ui.Watch(func() string {
+			if cm := q.cm.Get(); cm != nil {
+				return cm.ID
+			}
+			return ""
+		}, func(id, _ string) {
+			if id != "" {
+				in.Jump(0)
+				in.Set(1)
 			}
 		})
+		card := ui.ButtonBase().Key("quiet").Style(
+			s.Direction(s.Vertical), s.Align(s.Start), s.Padding(16, 12), s.Gap(14), s.Radius(14),
+			s.Hover(s.Background(white.Alpha(0.06))),
+			ui.LiveOpacity(func() float32 { return min(q.dim.Get(), max(0, in.Get())) }),
+			ui.LivePose(func() s.Transform { return s.Transform{Y: (1 - in.Get()) * 16} }),
+		).FocusRing(false).Label(T("View Comments"))
+		place(card)
+		card.Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.TextColor(white.Alpha(0.5))).Children(func() {
+				ui.Icon(iconComment).Style(s.Width(14), s.Height(14))
+				ui.Text(T("Top Comment")).Style(s.FontSize(12.5), s.FontWeight(700), s.LetterSpacing(0.6))
+			})
+			ui.DynamicOn(func() *music.Comment { return q.cm.Get() }, func(cm *music.Comment) {
+				if cm == nil {
+					return
+				}
+				ui.Text(cm.Text).Style(s.FontSize(size), s.FontWeight(600), s.LineHeight(1.5), s.TextColor(white.Alpha(0.92)), s.MaxLines(6))
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					a.avatar(cm.AvatarURL, 22, white.Alpha(0.1))
+					ui.Text(cm.Author).Style(s.FontSize(13), s.TextColor(white.Alpha(0.6)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+					if cm.Likes > 0 {
+						ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Margin(0, 0, 0, 6), s.TextColor(white.Alpha(0.45))).Children(func() {
+							ui.Icon(iconThumb).Style(s.Width(13), s.Height(13))
+							ui.Text(count(cm.Likes)).Style(s.FontSize(12), s.FontFeatures("tnum"))
+						})
+					}
+				})
+			})
+		})
+		card.OnClick(func() {
+			a.npPane.Set(paneComments)
+		})
 	})
-	if card.Clicked() {
-		a.npPane = paneComments
-	}
 }

@@ -22,7 +22,7 @@ func TestSidebarPlaylistCollapse(t *testing.T) {
 			a := editTestApp()
 			a.playlists[tc.playlist] = &music.Playlist{ID: tc.playlist, Name: tc.row}
 			a.pl.Cue(a.playlists["10"].Tracks)
-			before := a.route
+			before := a.route.Get()
 			tt := ui.NewTester(a.view, 1200, 800)
 			tt.Frame()
 
@@ -36,7 +36,7 @@ func TestSidebarPlaylistCollapse(t *testing.T) {
 			if _, ok := tt.Find(tc.other); !ok {
 				t.Error("collapsing one section hid the other section's rows")
 			}
-			if a.route != before || len(a.pl.Queue()) != 2 || len(a.mine) != 2 || len(a.saved) != 1 {
+			if a.route.Get() != before || len(a.pl.Queue()) != 2 || len(a.mine) != 2 || len(a.saved) != 1 {
 				t.Error("collapsing the section changed the page, queue or playlists")
 			}
 
@@ -46,8 +46,8 @@ func TestSidebarPlaylistCollapse(t *testing.T) {
 				t.Fatalf("the restored playlist cannot be opened: %v", err)
 			}
 			tt.Frame()
-			if a.route != (route{page: pagePlaylist, src: "fake", id: tc.playlist}) {
-				t.Errorf("opened %+v, want playlist %s", a.route, tc.playlist)
+			if a.route.Get() != (route{page: pagePlaylist, src: "fake", id: tc.playlist}) {
+				t.Errorf("opened %+v, want playlist %s", a.route.Get(), tc.playlist)
 			}
 		})
 	}
@@ -64,17 +64,17 @@ func TestNewPlaylistInCollapsedSidebar(t *testing.T) {
 		}
 		tt.Frame()
 	}
-	if !a.mineCollapsed || !a.savedCollapsed {
+	if !a.mineCollapsed.Get() || !a.savedCollapsed.Get() {
 		t.Fatal("the sections did not collapse independently")
 	}
 	if err := tt.Click("New Playlist"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.naming.open {
+	if !a.naming.open.Get() {
 		t.Error("the plus did not open the naming dialog")
 	}
-	if !a.mineCollapsed || !a.savedCollapsed {
+	if !a.mineCollapsed.Get() || !a.savedCollapsed.Get() {
 		t.Error("the plus also toggled a playlist section")
 	}
 }

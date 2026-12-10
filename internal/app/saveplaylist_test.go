@@ -21,7 +21,7 @@ func TestSavePlaylist(t *testing.T) {
 	a := editTestApp()
 	fake(a).save = func(id string, save bool) error { calls <- saveCall{id, save}; return nil }
 	a.playlists["30"] = &music.Playlist{ID: "30", Name: "华语经典", Tracks: a.playlists["10"].Tracks}
-	a.route = route{page: pagePlaylist, src: "fake", id: "30"}
+	a.route.Set(route{page: pagePlaylist, src: "fake", id: "30"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("Save"); err != nil {
@@ -43,7 +43,7 @@ func TestSavePlaylistGoesBack(t *testing.T) {
 	without(a, "isLiked")
 	fake(a).save = func(string, bool) error { return errors.New("offline") }
 	a.playlists["30"] = &music.Playlist{ID: "30", Name: "华语经典"}
-	a.route = route{page: pagePlaylist, src: "fake", id: "30"}
+	a.route.Set(route{page: pagePlaylist, src: "fake", id: "30"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("Save"); err != nil {
@@ -53,8 +53,8 @@ func TestSavePlaylistGoesBack(t *testing.T) {
 		t.Fatal("not saved at once")
 	}
 	runPost(t, ch)
-	if a.isSaved(a.playlists["30"]) || len(a.saved) != 1 || a.toast == "" {
-		t.Errorf("saved playlists are %+v, toast %q", a.saved, a.toast)
+	if a.isSaved(a.playlists["30"]) || len(a.saved) != 1 || a.toast.Get() == "" {
+		t.Errorf("saved playlists are %+v, toast %q", a.saved, a.toast.Get())
 	}
 }
 

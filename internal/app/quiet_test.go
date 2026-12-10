@@ -24,7 +24,7 @@ func quietApp(pos time.Duration) (*app, music.Track, []lyrics.Line) {
 	a.pl.Cue([]music.Track{tr})
 	a.pl.SetLyrics(lines)
 	a.pl.Hold(pos)
-	a.comments = commentState{track: "\x009", lib: a.library, id: "9", loaded: true, list: []music.Comment{
+	a.comments = commentState{track: "\x009", lib: a.library, id: "9", loaded: true, rev: a.comments.rev, draft: a.comments.draft, scroll: a.comments.scroll, list: []music.Comment{
 		{ID: "1", Author: "听众甲", Text: "刮风这天，我试过握着你手", Likes: 52000},
 		{ID: "2", Author: "听众乙", Text: "从前从前，有个人爱你很久", Likes: 31000},
 	}}
@@ -78,7 +78,8 @@ func TestQuietComment(t *testing.T) {
 func TestQuietCard(t *testing.T) {
 	for _, pane := range []int{paneLyrics, paneStage} {
 		a, _, _ := quietApp(5 * time.Second)
-		a.nowPlaying, a.npPane = true, pane
+		a.nowPlaying.Set(true)
+		a.npPane.Set(pane)
 		tt := ui.NewTester(a.view, 1000, 640)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 		tt.Frame()
@@ -90,7 +91,7 @@ func TestQuietCard(t *testing.T) {
 		if err := tt.Click("View Comments"); err != nil {
 			t.Fatal(err)
 		}
-		if a.npPane != paneComments {
+		if a.npPane.Peek() != paneComments {
 			t.Errorf("pane %d: the comment did not open the comments", pane)
 		}
 	}

@@ -19,8 +19,9 @@ func commentsApp() (*app, *ui.Tester, chan func()) {
 	a.account = &music.Account{ID: "1"}
 	a.pl.Cue([]music.Track{song("2", "二")})
 	a.pl.SetLyrics(nil)
-	a.comments = commentState{track: "\x002", lib: a.library, id: "2", loaded: true, total: 1, list: []music.Comment{{ID: "9", Text: "好听", Likes: 41}}}
-	a.nowPlaying, a.npPane = true, paneComments
+	a.comments = commentState{track: "\x002", lib: a.library, id: "2", loaded: true, total: 1, list: []music.Comment{{ID: "9", Text: "好听", Likes: 41}}, rev: a.comments.rev, draft: a.comments.draft, scroll: a.comments.scroll}
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneComments)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -32,21 +33,27 @@ func commentsApp() (*app, *ui.Tester, chan func()) {
 // next song turns out to have none.
 func TestCommentCountHoldsWhileLoading(t *testing.T) {
 	a, tt, _ := coverApp(t)
-	a.comments = commentState{track: "\x002", lib: a.library, id: "2", loaded: true, total: 128}
+	setComments := func(c commentState) {
+		c.rev, c.draft, c.scroll = a.comments.rev, a.comments.draft, a.comments.scroll
+		a.comments = c
+		bump(a.comments.rev)
+	}
+	setComments(commentState{track: "\x002", lib: a.library, id: "2", loaded: true, total: 128})
 	tt.Frame()
 	a.pl.Next()
-	a.comments = commentState{track: "\x003", lib: a.library, id: "3", loading: true}
+	setComments(commentState{track: "\x003", lib: a.library, id: "3", loading: true})
 	tt.Frame()
 	if a.tabCount.n != 128 {
 		t.Fatalf("the count went to %d as the next song's loads", a.tabCount.n)
 	}
 	a.comments.loading, a.comments.loaded, a.comments.total = false, true, 96
+	bump(a.comments.rev)
 	tt.Frame()
 	if a.tabCount.n != 96 {
 		t.Errorf("the count is %d once loaded", a.tabCount.n)
 	}
 	a.pl.Next()
-	a.comments = commentState{track: "\x001", lib: a.library, id: "1", loaded: true}
+	setComments(commentState{track: "\x001", lib: a.library, id: "1", loaded: true})
 	tt.Advance(time.Second)
 	tt.Frame()
 	if a.tabCount.n != 0 {
@@ -65,23 +72,23 @@ func TestEpisodeComments(t *testing.T) {
 	}
 	a.pl.Cue([]music.Track{{ID: "13", Name: "第一期", ShowID: "5", Duration: 600000}})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
 	if track := wait(t, asked, "the comments"); track != "13" {
 		t.Fatalf("asked for the comments of %s", track)
 	}
-	if a.npPane != paneShow {
-		t.Fatalf("opened on pane %d", a.npPane)
+	if a.npPane.Peek() != paneShow {
+		t.Fatalf("opened on pane %d", a.npPane.Peek())
 	}
 	if err := tt.Click("Comments"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	if a.npPane != paneComments {
-		t.Errorf("on pane %d", a.npPane)
+	if a.npPane.Peek() != paneComments {
+		t.Errorf("on pane %d", a.npPane.Peek())
 	}
 }
 
@@ -127,8 +134,8 @@ func TestLikeCommentGoesBack(t *testing.T) {
 		t.Fatal("not liked at once")
 	}
 	runPost(t, ch)
-	if cm := a.comments.list[0]; cm.Liked || cm.Likes != 41 || a.toast == "" {
-		t.Errorf("liked %v by %d, toast %q", cm.Liked, cm.Likes, a.toast)
+	if cm := a.comments.list[0]; cm.Liked || cm.Likes != 41 || a.toast.Peek() == "" {
+		t.Errorf("liked %v by %d, toast %q", cm.Liked, cm.Likes, a.toast.Peek())
 	}
 }
 
@@ -158,8 +165,8 @@ func TestPostComment(t *testing.T) {
 		t.Fatalf("posted %+v", c)
 	}
 	runPost(t, ch)
-	if len(a.comments.list) != 1 || a.comments.draft == "" || a.toast == "" {
-		t.Fatalf("refused: listed %+v, draft %q, toast %q", a.comments.list, a.comments.draft, a.toast)
+	if len(a.comments.list) != 1 || a.comments.draft.Peek() == "" || a.toast.Peek() == "" {
+		t.Fatalf("refused: listed %+v, draft %q, toast %q", a.comments.list, a.comments.draft.Peek(), a.toast.Peek())
 	}
 	tt.Frame()
 
@@ -168,8 +175,8 @@ func TestPostComment(t *testing.T) {
 	wait(t, calls, "the comment again")
 	runPost(t, ch)
 	tt.Frame()
-	if len(a.comments.list) != 2 || a.comments.list[0].ID != "10" || a.comments.total != 2 || a.comments.draft != "" {
-		t.Fatalf("listed %+v of %d, draft %q", a.comments.list, a.comments.total, a.comments.draft)
+	if len(a.comments.list) != 2 || a.comments.list[0].ID != "10" || a.comments.total != 2 || a.comments.draft.Peek() != "" {
+		t.Fatalf("listed %+v of %d, draft %q", a.comments.list, a.comments.total, a.comments.draft.Peek())
 	}
 }
 
@@ -187,8 +194,8 @@ func TestPostCommentSignedOut(t *testing.T) {
 	tt.Type("真好听")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if !a.signIn.open || a.comments.draft != "真好听" {
-		t.Errorf("dialog open %v, draft %q", a.signIn.open, a.comments.draft)
+	if !a.signIn.open.Peek() || a.comments.draft.Peek() != "真好听" {
+		t.Errorf("dialog open %v, draft %q", a.signIn.open.Peek(), a.comments.draft.Peek())
 	}
 }
 
@@ -208,7 +215,8 @@ func TestCommentPagesOverlap(t *testing.T) {
 	}
 	a.pl.Cue([]music.Track{song("7", "宝船")})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying, a.npPane = true, paneComments
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneComments)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if got := wait(t, asked, "the first page"); got != 0 {

@@ -10,28 +10,28 @@ import (
 // A cover that loads while its place shows fades in; one ready as its
 // place first shows is there at once.
 func TestArtFadesIn(t *testing.T) {
-	var bmp *ui.Bitmap
-	var in float32
-	tt := ui.NewTester(func(c *ui.Context) { in = artIn(ui.Box(c).Size(40, 40), bmp) }, 100, 100)
+	a := newTestApp()
+	tt := ui.NewTester(func() { a.cover("cover:1", 80, 40, 6) }, 100, 100)
 	tt.Frame()
-	if in != 0 {
-		t.Fatalf("shown %v while loading", in)
+	if tt.FrameRequested() {
+		t.Fatal("animating while loading")
 	}
-	bmp = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 4, 4)))
+	bmp := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 4, 4)))
+	a.art.add(sized("cover:1", 80), &artwork{bmp: bmp})
 	tt.Frame()
 	tt.Advance(artFade.Duration / 3)
-	if in <= 0 || in >= 1 {
-		t.Errorf("shown %v a third of the way", in)
+	if !tt.FrameRequested() {
+		t.Error("not fading in a third of the way")
 	}
 	tt.Advance(artFade.Duration)
-	if in != 1 {
-		t.Errorf("shown %v once faded in", in)
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Error("still asking for frames once faded in")
 	}
 
-	in = 0
-	ready := ui.NewTester(func(c *ui.Context) { in = artIn(ui.Box(c).Size(40, 40), bmp) }, 100, 100)
+	ready := ui.NewTester(func() { a.cover("cover:1", 80, 40, 6) }, 100, 100)
 	ready.Frame()
-	if in != 1 {
-		t.Errorf("a cover ready at once shown %v", in)
+	if ready.FrameRequested() {
+		t.Error("a cover ready at once faded in")
 	}
 }

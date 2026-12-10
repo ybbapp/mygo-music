@@ -17,6 +17,7 @@ import (
 	"weak"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
@@ -29,7 +30,7 @@ import (
 type artwork struct {
 	bmp      *ui.Bitmap
 	backdrop *ui.Bitmap
-	tint     ui.Color // the cover's most vivid color
+	tint     style.Color // the cover's most vivid color
 	failed   bool
 	used     time.Time // when it was last asked for
 	size     int       // the bytes it keeps: its data, and the backdrop's pixels
@@ -41,6 +42,9 @@ type artwork struct {
 // the main thread; post runs a function there.
 type artCache struct {
 	art map[string]*artwork
+	// sigs notifies views waiting on a cover that is still loading, keyed by
+	// art key and removed once the cover lands.
+	sigs map[string]*ui.Signal[*artwork]
 	// gone are the covers dropped, for as long as something else holds
 	// them: Now Playing keeps the cover it shows, which comes back as it
 	// was rather than loading again.
@@ -66,13 +70,36 @@ type artCache struct {
 }
 
 // artLimit is how many bytes of covers the cache keeps. A cover keeps its
-// data, some 50–100 KB for Now Playing's and a few for a row's, so this
-// is thousands: going back to a page shows its covers as they were,
-// however long ago it showed them, rather than loading them again.
-const artLimit = 64 << 20
+// compressed data, some 50–100 KB for Now Playing's and a few KB for a row's,
+// so 24 MB still holds hundreds of covers while keeping heap memory bounded.
+const artLimit = 24 << 20
 
 func newArtCache(post func(func())) *artCache {
-	return &artCache{art: map[string]*artwork{}, gone: map[string]weak.Pointer[artwork]{}, busy: map[string]bool{}, loads: map[string]*artLoad{}, sources: map[string]*artSource{}, sem: make(chan struct{}, 8), pixels: newPixelBudget(decodePixels), post: post, now: time.Now, limit: artLimit}
+	return &artCache{art: map[string]*artwork{}, sigs: map[string]*ui.Signal[*artwork]{}, gone: map[string]weak.Pointer[artwork]{}, busy: map[string]bool{}, loads: map[string]*artLoad{}, sources: map[string]*artSource{}, sem: make(chan struct{}, 4), pixels: newPixelBudget(decodePixels), post: post, now: time.Now, limit: artLimit}
+}
+
+// watch returns the cover at url reactively: if it is still loading, the
+// calling binding subscribes to a per-key signal that updates when it lands.
+func (c *artCache) watch(url string, backdrop bool) *artwork {
+	if url == "" {
+		return nil
+	}
+	if a := c.get(url, backdrop); a != nil {
+		return a
+	}
+	key := url
+	if backdrop {
+		key += "#backdrop"
+	}
+	if c.sigs == nil {
+		c.sigs = map[string]*ui.Signal[*artwork]{}
+	}
+	sig := c.sigs[key]
+	if sig == nil {
+		sig = ui.NewSignal[*artwork](nil)
+		c.sigs[key] = sig
+	}
+	return sig.Get()
 }
 
 // add keeps a cover, and drops those asked for least recently once the
@@ -81,6 +108,10 @@ func newArtCache(post func(func())) *artCache {
 func (c *artCache) add(key string, a *artwork) {
 	c.art[key] = a
 	c.size += a.size
+	if sig := c.sigs[key]; sig != nil {
+		sig.Set(a)
+		delete(c.sigs, key)
+	}
 	if c.size <= c.limit {
 		return
 	}
@@ -168,7 +199,7 @@ type artLoad struct {
 	src  *artSource
 	bmp  *ui.Bitmap
 	img  image.Image
-	tint ui.Color
+	tint style.Color
 	size int
 	err  error
 	n    int // those waiting for it, counted on the main thread
@@ -211,12 +242,16 @@ func (c *artCache) letGo(key string, l *artLoad) {
 	if l.n--; l.n > 0 {
 		return
 	}
+	l.img = nil
 	if c.loads[key] == l {
 		delete(c.loads, key)
 	}
 	s := l.src
-	if s.n--; s.n == 0 && c.sources[s.url] == s {
-		delete(c.sources, s.url)
+	if s.n--; s.n == 0 {
+		s.data = nil
+		if c.sources[s.url] == s {
+			delete(c.sources, s.url)
+		}
 	}
 }
 
@@ -247,10 +282,9 @@ func (c *artCache) load(key string, l *artLoad) {
 
 // decodePixels is how many pixels of covers decode at once: a cover as a
 // source gives it can be 3000 pixels across, which decodes into some
-// 25 MB before it shrinks to a row's, and eight of those at once took
-// hundreds of megabytes. Small covers decode eight at a time as before;
-// covers that big, two or three.
-const decodePixels = 24 << 20
+// 25 MB before it shrinks to a row's. Keeping the concurrent decode budget
+// to 12M pixels caps transient RGBA spikes to ~48 MB.
+const decodePixels = 12 << 20
 
 // coverPixels returns how many pixels the cover of data has, or 0 if its
 // header doesn't say.
@@ -268,7 +302,7 @@ func coverPixels(data []byte) int {
 // minutes, which the system counts as the app's all that while.
 const (
 	tidyAfter  = 3 * time.Second
-	tidyPixels = 32 << 20
+	tidyPixels = 16 << 20
 )
 
 // tidyUp has the heap the covers decoded took go back to the system, once
@@ -334,7 +368,7 @@ func (b *pixelBudget) give(n int) {
 
 // artRelease is how long a cover keeps its pixels once loaded: past the
 // frame that first shows it, and the smaller copies it shows from there.
-const artRelease = 2 * time.Second
+const artRelease = 500 * time.Millisecond
 
 // artOf decodes the data of a cover to show at px, as a bitmap to draw and an
 // image to measure, with the bytes of its data. One much bigger than it shows
@@ -525,7 +559,7 @@ func shrink(img image.Image, n int) *image.RGBA {
 
 // dominantColor returns the most vivid color that covers much of img: the
 // hue that its saturated pixels share most, at their mean.
-func dominantColor(img image.Image) ui.Color {
+func dominantColor(img image.Image) style.Color {
 	small := shrink(img, 24)
 	const buckets = 18
 	var weight [buckets]float64
@@ -551,10 +585,10 @@ func dominantColor(img image.Image) ui.Color {
 	}
 	if weight[best] < 2 {
 		n := float64(len(small.Pix) / 4)
-		return ui.RGB(uint8(gray[0]/n*255), uint8(gray[1]/n*255), uint8(gray[2]/n*255))
+		return style.RGB(uint8(gray[0]/n*255), uint8(gray[1]/n*255), uint8(gray[2]/n*255))
 	}
 	w := weight[best]
-	return ui.RGB(uint8(sum[best][0]/w*255), uint8(sum[best][1]/w*255), uint8(sum[best][2]/w*255))
+	return style.RGB(uint8(sum[best][0]/w*255), uint8(sum[best][1]/w*255), uint8(sum[best][2]/w*255))
 }
 
 func hsv(r, g, b float64) (h, s, v float64) {

@@ -36,7 +36,7 @@ type downloadStore struct {
 // startDownloadStore reads before enabling writes, so a new task cannot erase the old list.
 func (a *app) startDownloadStore(path string) {
 	store := &downloadStore{path: path, writes: make(chan downloadWrite, 1)}
-	store.report = func(err error) { a.post(func() { a.toast = T("Couldn't save the download list") }) }
+	store.report = func(err error) { a.post(func() { a.toast.Set(T("Couldn't save the download list")) }) }
 	a.downloads.store = store
 	go func() {
 		b, err := os.ReadFile(path)
@@ -48,7 +48,7 @@ func (a *app) startDownloadStore(path string) {
 					if a.downloads.store == store {
 						a.downloads.store = nil
 						a.runDeferredDownloads()
-						a.toast = T("Couldn't load the download list")
+						a.toast.Set(T("Couldn't load the download list"))
 					}
 				})
 				return
@@ -59,7 +59,7 @@ func (a *app) startDownloadStore(path string) {
 				if a.downloads.store == store {
 					a.downloads.store = nil
 					a.runDeferredDownloads()
-					a.toast = T("Couldn't load the download list")
+					a.toast.Set(T("Couldn't load the download list"))
 				}
 			})
 			return
@@ -151,6 +151,7 @@ func (a *app) savedDownloads() []savedDownload {
 
 // saveDownloads coalesces snapshots when the disk is slower than the queue.
 func (a *app) saveDownloads() {
+	bump(a.downloadRev)
 	s := a.downloads.store
 	if s == nil || !a.downloads.loaded {
 		return

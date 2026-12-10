@@ -67,8 +67,8 @@ func TestSearchKinds(t *testing.T) {
 
 	tt.Key(0, ui.KeyBack)
 	tt.Key(0, ui.KeyBack)
-	if a.route.page != pageHome {
-		t.Errorf("back went to %+v", a.route)
+	if a.route.Peek().page != pageHome {
+		t.Errorf("back went to %+v", a.route.Peek())
 	}
 }
 
@@ -84,8 +84,8 @@ func TestSearchKindFromSongs(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route.kind != music.SearchArtists {
-		t.Fatalf("on %+v", a.route)
+	if a.route.Peek().kind != music.SearchArtists {
+		t.Fatalf("on %+v", a.route.Peek())
 	}
 	if len(asked) > 0 {
 		t.Error("the artists found were searched for again")
@@ -108,18 +108,19 @@ func TestSearchPlaylists(t *testing.T) {
 		t.Fatalf("searched %+v", got)
 	}
 
-	a.searches[a.route] = &searchData{
+	a.searches[a.route.Peek()] = &searchData{
 		res:  music.SearchResult{Playlists: []music.Playlist{{ID: "42", Name: "迷途人偶", TrackCount: 52}}},
 		page: paged{loaded: true},
 	}
+	bump(a.pageRev)
 	a.playlists["42"] = &music.Playlist{ID: "42", Name: "迷途人偶"} // so its page loads nothing
 	tt.Frame()
 	if err := tt.Click("迷途人偶"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route != (route{page: pagePlaylist, src: "fake", id: "42"}) {
-		t.Errorf("clicked through to %+v", a.route)
+	if a.route.Peek() != (route{page: pagePlaylist, src: "fake", id: "42"}) {
+		t.Errorf("clicked through to %+v", a.route.Peek())
 	}
 }
 
@@ -168,8 +169,8 @@ func TestSearchHistoryChoice(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if got := wait(t, asked, "the search"); got.query != "壱雫空" || a.query != "壱雫空" {
-			t.Fatalf("keys %v: searched %+v, field %q", keys, got, a.query)
+		if got := wait(t, asked, "the search"); got.query != "壱雫空" || a.query.Peek() != "壱雫空" {
+			t.Fatalf("keys %v: searched %+v, field %q", keys, got, a.query.Peek())
 		}
 		if !slices.Equal(a.settings.SearchHistory, []string{"壱雫空", "迷星叫"}) {
 			t.Errorf("keys %v: history %q", keys, a.settings.SearchHistory)
@@ -196,11 +197,11 @@ func TestSearchFieldClickFocuses(t *testing.T) {
 		if !ok {
 			t.Fatal("no search field")
 		}
-		tt.ClickAt(sidebarWidth/2+at.dx, r.Y+r.H/2+at.dy)
+		tt.ClickAt(ui.Point{X: sidebarWidth/2 + at.dx, Y: r.Y + r.H/2 + at.dy})
 		tt.Frame()
 		tt.Type("迷星叫")
 		tt.Frame()
-		if a.query != "迷星叫" {
+		if a.query.Peek() != "迷星叫" {
 			t.Errorf("a click on the field's %s left it unfocused", at.name)
 		}
 	}
@@ -221,21 +222,21 @@ func TestClearSearch(t *testing.T) {
 		if !onPage {
 			a.open(route{page: pageLiked})
 		}
-		before := a.route
+		before := a.route.Peek()
 		tt.Frame()
 		if err := tt.Click("Clear Search"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if tt.HasText("Search Results") || a.query != "" {
-			t.Errorf("on page %v: the results stay in the sidebar, field %q", onPage, a.query)
+		if tt.HasText("Search Results") || a.query.Peek() != "" {
+			t.Errorf("on page %v: the results stay in the sidebar, field %q", onPage, a.query.Peek())
 		}
 		want := before
 		if onPage {
 			want = route{page: pageHome, src: "fake"}
 		}
-		if a.route != want {
-			t.Errorf("on page %v: showing %+v, want %+v", onPage, a.route, want)
+		if a.route.Peek() != want {
+			t.Errorf("on page %v: showing %+v, want %+v", onPage, a.route.Peek(), want)
 		}
 	}
 }
@@ -326,8 +327,8 @@ func TestSuggestionSearches(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route.page != pageSearch || a.route.query != "迷跡波 Live" || !slices.Equal(a.settings.SearchHistory, []string{"迷跡波 Live"}) {
-		t.Fatalf("opened %+v, history %q", a.route, a.settings.SearchHistory)
+	if a.route.Peek().page != pageSearch || a.route.Peek().query != "迷跡波 Live" || !slices.Equal(a.settings.SearchHistory, []string{"迷跡波 Live"}) {
+		t.Fatalf("opened %+v, history %q", a.route.Peek(), a.settings.SearchHistory)
 	}
 }
 
@@ -361,8 +362,8 @@ func TestPlayEpisode(t *testing.T) {
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	if !a.nowPlaying || a.npPane != paneShow || !tt.HasText("第一期的简介") {
-		t.Fatalf("Now Playing open %v on pane %d", a.nowPlaying, a.npPane)
+	if !a.nowPlaying.Peek() || a.npPane.Peek() != paneShow || !tt.HasText("第一期的简介") {
+		t.Fatalf("Now Playing open %v on pane %d", a.nowPlaying.Peek(), a.npPane.Peek())
 	}
 }
 
@@ -375,7 +376,8 @@ func TestEpisodeOpensShow(t *testing.T) {
 	d := a.shows["5"]
 	a.playEpisodes(d)
 	a.pl.SetLyrics(nil)
-	a.nowPlaying, a.npPane = true, paneShow
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneShow)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -383,10 +385,10 @@ func TestEpisodeOpensShow(t *testing.T) {
 	if !ok {
 		t.Fatal("no host")
 	}
-	tt.ClickAt(r.X+4, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 	tt.Frame()
-	if a.nowPlaying || a.route != (route{page: pageShow, src: "fake", id: "5"}) {
-		t.Fatalf("Now Playing open %v over %+v", a.nowPlaying, a.route)
+	if a.nowPlaying.Peek() || a.route.Peek() != (route{page: pageShow, src: "fake", id: "5"}) {
+		t.Fatalf("Now Playing open %v over %+v", a.nowPlaying.Peek(), a.route.Peek())
 	}
 }
 
@@ -404,10 +406,10 @@ func TestShowOpensPublisher(t *testing.T) {
 	if !ok {
 		t.Fatal("no publisher")
 	}
-	tt.ClickAt(r.X+4, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 	tt.Frame()
-	if want := (route{page: pageBrowse, src: "fake", id: "user:7"}); a.route != want {
-		t.Fatalf("route %+v", a.route)
+	if want := (route{page: pageBrowse, src: "fake", id: "user:7"}); a.route.Peek() != want {
+		t.Fatalf("route %+v", a.route.Peek())
 	}
 }
 
@@ -423,8 +425,8 @@ func TestPodcastsPageLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route.page != pageShows {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek().page != pageShows {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 	wait(t, asked, "the shows")
 }
@@ -443,18 +445,18 @@ func TestShowCard(t *testing.T) {
 	// The button shows under the pointer, in the corner of the square
 	// cover.
 	x, y := r.X+r.W-29, r.Y+r.W-29
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Advance(time.Second)
 	tt.Frame()
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	tt.Frame()
-	if cur := a.pl.Current(); cur == nil || cur.ID != "40" || a.route.page != pageShows {
-		t.Fatalf("playing %+v on %+v", cur, a.route)
+	if cur := a.pl.Current(); cur == nil || cur.ID != "40" || a.route.Peek().page != pageShows {
+		t.Fatalf("playing %+v on %+v", cur, a.route.Peek())
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.W/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.W/2})
 	tt.Frame()
-	if a.route != (route{page: pageShow, src: "fake", id: "5"}) {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageShow, src: "fake", id: "5"}) {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 }
 
@@ -512,8 +514,8 @@ func TestSubscribeSignedOut(t *testing.T) {
 	if err := tt.Click("Subscribe"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.signIn.open || a.shows["5"].show.Subscribed {
-		t.Errorf("dialog open %v, subscribed %v", a.signIn.open, a.shows["5"].show.Subscribed)
+	if !a.signIn.open.Peek() || a.shows["5"].show.Subscribed {
+		t.Errorf("dialog open %v, subscribed %v", a.signIn.open.Peek(), a.shows["5"].show.Subscribed)
 	}
 }
 
@@ -531,10 +533,10 @@ func TestAlbumLinkInRow(t *testing.T) {
 	if !ok {
 		t.Fatal("no album")
 	}
-	tt.ClickAt(r.X+8, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 8, Y: r.Y + r.H/2})
 	tt.Frame()
-	if a.route != (route{page: pageAlbum, src: "fake", id: "8"}) || a.pl.Current() != nil {
-		t.Fatalf("opened %+v, playing %+v", a.route, a.pl.Current())
+	if a.route.Peek() != (route{page: pageAlbum, src: "fake", id: "8"}) || a.pl.Current() != nil {
+		t.Fatalf("opened %+v, playing %+v", a.route.Peek(), a.pl.Current())
 	}
 }
 
@@ -656,7 +658,7 @@ func TestCatalogFrameBudget(t *testing.T) {
 		tt.Advance(time.Second)
 		tt.Frame()
 		tt.Advance(time.Second)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Errorf("%s asks for frames while idle", s.name)
 		}
 	}

@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/i18n"
@@ -22,64 +23,71 @@ func (a *app) loadAlbum(lib *library, id string) {
 	if d == nil {
 		d = &albumData{}
 		lib.albums[id] = d
+		trimCache(lib.albums, 24, id)
 	}
 	if d.album != nil || d.loading {
 		return
 	}
 	d.loading, d.err = true, ""
+	bump(lib.pageRev)
 	go func() {
 		al, err := answered(lib.src.Album(id))
 		a.post(func() {
 			d.loading = false
 			if err != nil {
 				d.err = a.problem(lib, err, T("Couldn't load this album"))
+				bump(lib.pageRev)
 				return
 			}
 			d.album = al
+			bump(lib.pageRev)
 		})
 	}()
 }
 
-func (a *app) albumPage(c *ui.Context) {
-	id := a.route.id
+func (a *app) albumPage() {
+	id := a.route.Peek().id
 	lib := a.library
-	d := a.albums[id]
-	if d == nil {
+	if lib.albums[id] == nil {
 		a.loadAlbum(lib, id)
-		d = a.albums[id]
 	}
-	if d.album == nil {
-		if !d.loading {
-			a.centered(c, d.err, func() { a.loadAlbum(lib, id) })
+	ui.Dynamic(func() {
+		lib.pageRev.Get()
+		d := lib.albums[id]
+		if d == nil || d.album == nil {
+			if d != nil && !d.loading {
+				a.centered(d.err, func() { a.loadAlbum(lib, id) })
+				return
+			}
+			s := a.pageShimmer()
+			a.trackSkeleton(s, false, func() { a.playlistHeaderSkeleton(s) })
 			return
 		}
-		s := a.pageShimmer(c)
-		a.trackSkeleton(c, s, false, func(c *ui.Context) { a.playlistHeaderSkeleton(c, s) })
-		return
-	}
-	a.trackRows(c, d.album.Tracks, false, func(c *ui.Context) { a.albumHeader(c, d) })
+		a.trackRows(d.album.Tracks, false, func() { a.albumHeader(d) })
+	})
 }
 
-func (a *app) albumHeader(c *ui.Context, d *albumData) {
+func (a *app) albumHeader(d *albumData) {
 	p := a.pal
+	lib := a.library
 	al := &d.album.Album
 	tracks := d.album.Tracks
-	ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0).Children(func() {
-		ui.Box(c).Size(212, 212).Radius(14).Shadow(0, 18, 40, -10, p.cardShade).Children(func() {
-			a.coverFill(c, al.ImageURL, 600, 14)
+	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Padding(0, 0, 26, 0)).Children(func() {
+		ui.Box().Style(style.Width(212), style.Height(212), style.Radius(14), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade})).Children(func() {
+			a.coverFill(al.ImageURL, 600, 14)
 		})
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
-			ui.Text(c, T("Album")).FontSize(12).FontWeight(600).TextColor(p.accent)
-			ui.Text(c, al.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
-			ui.RichText(c).FontSize(13).TextColor(p.muted).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
+			ui.Text(T("Album")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
+			ui.Text(al.Name).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
+			ui.RichText(func() {
 				for i, ar := range al.Artists {
 					if i > 0 {
-						ui.Text(c, ", ")
+						ui.Text(", ")
 					}
 					if ar.ID != "" && a.can("artist") {
-						a.link(c.Key(i), ar.Name, p.muted, p.text, route{page: pageArtist, id: ar.ID})
+						a.link(ar.Name, p.muted, p.text, route{page: pageArtist, id: ar.ID})
 					} else {
-						ui.Text(c, ar.Name)
+						ui.Text(ar.Name)
 					}
 				}
 				meta := []string{i18n.Songs(len(tracks))}
@@ -90,18 +98,30 @@ func (a *app) albumHeader(c *ui.Context, d *albumData) {
 				if len(al.Artists) > 0 {
 					sep = " · "
 				}
-				ui.Text(c, sep+strings.Join(meta, " · "))
-			})
-			ui.Row(c).Gap(10).Margin(10, 0, 0, 0).Children(func() {
-				a.playButtons(c, tracks)
+				ui.Text(sep + strings.Join(meta, " · "))
+			}).Style(style.FontSize(13), style.TextColor(p.muted))
+			ui.Row().Style(style.Gap(10), style.Margin(10, 0, 0, 0)).Children(func() {
+				a.playButtons(tracks)
 				if a.can("saveAlbum") {
-					icon, label := iconPlus, TC("Save", "library")
-					if al.Saved {
-						icon, label = iconCheck, T("Saved")
-					}
-					if pillButton(c.Key("save"), icon, label, p.hover.Over(p.bg), p.text).Clicked() {
-						a.toggleAlbumSaved(a.library, d)
-					}
+					pillButtonDyn(
+						func() *ui.SVG {
+							lib.pageRev.Get()
+							if al.Saved {
+								return iconCheck
+							}
+							return iconPlus
+						},
+						func() string {
+							lib.pageRev.Get()
+							if al.Saved {
+								return T("Saved")
+							}
+							return TC("Save", "library")
+						},
+						p.subtle, p.text,
+					).Key("save-album").OnClick(func() {
+						a.toggleAlbumSaved(lib, d)
+					})
 				}
 			})
 		})
@@ -121,6 +141,7 @@ func (a *app) toggleAlbumSaved(lib *library, d *albumData) {
 	al := &d.album.Album
 	save := !al.Saved
 	al.Saved, d.saving = save, true
+	bump(lib.pageRev)
 	id := al.ID
 	go func() {
 		err := lib.src.SaveAlbum(id, save)
@@ -128,12 +149,14 @@ func (a *app) toggleAlbumSaved(lib *library, d *albumData) {
 			d.saving = false
 			if err != nil {
 				al.Saved = !save
+				bump(lib.pageRev)
 				a.actionFailed(lib, err, T("That didn't work. Try again later."))
 				return
 			}
 			// Their page lists it, or doesn't, once it loads anew.
 			lib.savedAlbums, lib.savedAlbumsPaged = nil, paged{}
-			if a.route.page == pageSavedAlbums && a.route.src == lib.id {
+			bump(lib.pageRev)
+			if r := a.route.Peek(); r.page == pageSavedAlbums && r.src == lib.id {
 				a.loadSavedAlbums(lib)
 			}
 		})
@@ -146,6 +169,7 @@ func (a *app) loadSavedAlbums(lib *library) {
 		return
 	}
 	lib.savedAlbumsPaged.loading, lib.savedAlbumsPaged.err = true, ""
+	bump(lib.pageRev)
 	offset := len(lib.savedAlbums)
 	go func() {
 		page, err := answered(lib.src.SavedAlbums(offset))
@@ -153,32 +177,40 @@ func (a *app) loadSavedAlbums(lib *library) {
 			lib.savedAlbumsPaged.loading = false
 			if err != nil {
 				lib.savedAlbumsPaged.err = a.problem(lib, err, T("Couldn't load your albums"))
+				bump(lib.pageRev)
 				return
 			}
 			lib.savedAlbums = append(lib.savedAlbums, page.Albums...)
 			lib.savedAlbumsPaged.loaded, lib.savedAlbumsPaged.more = true, page.More && len(page.Albums) > 0
+			bump(lib.pageRev)
 		})
 	}()
 }
 
 // savedAlbumsPage lists the albums the listener saved.
-func (a *app) savedAlbumsPage(c *ui.Context) {
+func (a *app) savedAlbumsPage() {
 	lib := a.library
-	a.scrollPage(c, func() {
-		ui.Box(c).PaddingX(12).Children(func() { a.heading(c, a.builtinTitle("savedAlbums"), "") })
-		ui.Box(c).PaddingX(12).Children(func() { a.albumGrid(c, lib.savedAlbums) })
-		a.pageFoot(c, &lib.savedAlbumsPaged, func() { a.loadSavedAlbums(lib) })
-		if lib.savedAlbumsPaged.loaded && len(lib.savedAlbums) == 0 {
-			a.empty(c, T("Albums you save will show here"))
-		}
+	a.scrollPage(func() {
+		ui.Box().Style(style.Padding(0, 12, 0, 12)).Children(func() { a.heading(a.builtinTitle("savedAlbums"), "") })
+		ui.Dynamic(func() {
+			lib.pageRev.Get()
+			ui.Box().Style(style.Padding(0, 12, 0, 12)).Children(func() { a.albumGrid(lib.savedAlbums) })
+			if lib.savedAlbumsPaged.loaded && len(lib.savedAlbums) == 0 {
+				a.empty(T("Albums you save will show here"))
+			}
+		})
+		a.pageFoot(func() paged { lib.pageRev.Get(); return lib.savedAlbumsPaged }, func() { a.loadSavedAlbums(lib) })
 	})
 }
 
 // albumGrid shows albums as cards, each opening its page.
-func (a *app) albumGrid(c *ui.Context, albums []music.Album) {
-	ui.Grid(c).Columns(a.columns(c, 156)).GapX(20).GapY(28).Children(func() {
+func (a *app) albumGrid(albums []music.Album) {
+	ui.Box().Style(
+		style.Dynamic(func() style.Attr { return style.Columns(style.Repeat(a.columns(156), style.Fr(1))) }),
+		style.GapX(20), style.GapY(28),
+	).Children(func() {
 		for i := range albums {
-			a.albumCard(c.Key(albums[i].ID), &albums[i])
+			a.albumCard(&albums[i])
 		}
 	})
 }
@@ -194,32 +226,43 @@ func artistNames(artists []music.Artist) string {
 
 // albumCard is an album's cover, lifting under the pointer, over its name
 // and the year it came out.
-func (a *app) albumCard(c *ui.Context, al *music.Album) {
+func (a *app) albumCard(al *music.Album) {
 	p := a.pal
-	card := ui.ButtonBase(c).Column().Gap(10).AlignItems(ui.Stretch).FocusRing(false).Label(al.Name)
-	hovered := card.Hovered()
+	id := al.ID
+	hovered := ui.NewSignal(false)
+	card := ui.ButtonBase().Key(id).Style(style.Direction(style.Vertical), style.Gap(10), style.Align(style.Stretch)).FocusRing(false).Label(al.Name)
+	card.OnHover(func(in bool) { hovered.Set(in) })
 	card.Children(func() {
-		art := ui.Box(c).AspectRatio(1).Radius(10)
-		lift := ui.Pose{}
-		if hovered {
-			lift = ui.Pose{Y: -3}
-			art.Shadow(0, 12, 28, -6, p.cardShade)
-		} else {
-			art.Shadow(0, 2, 8, -2, p.cardShade)
-		}
-		art.AnimatePose(lift, ui.Snappy)
-		art.Children(func() { a.coverFill(c, al.ImageURL, 400, 10) })
-		ui.Text(c, al.Name).FontSize(13).FontWeight(500).MaxLines(2).LineHeight(1.35)
+		art := ui.Box().Style(
+			style.AspectRatio(1), style.Radius(10),
+			style.Dynamic(func() style.Attr {
+				if hovered.Get() {
+					return style.Of(
+						style.Y(-3),
+						style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 28, Spread: -6, Color: p.cardShade}),
+					)
+				}
+				return style.Of(
+					style.Y(0),
+					style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: -2, Color: p.cardShade}),
+				)
+			}),
+			cardLiftAnim,
+		)
+		art.Children(func() { a.coverFill(al.ImageURL, 400, 10) })
+		ui.Text(al.Name).Style(style.FontSize(13), style.FontWeight(500), style.MaxLines(2), style.LineHeight(1.35))
 		var meta []string
-		if a.route.page != pageArtist && len(al.Artists) > 0 {
+		if a.route.Peek().page != pageArtist && len(al.Artists) > 0 {
 			meta = append(meta, artistNames(al.Artists))
 		}
 		if len(al.Released) >= 4 {
 			meta = append(meta, al.Released[:4])
 		}
-		ui.Text(c, strings.Join(meta, " · ")).FontSize(12).TextColor(p.muted).SingleLine().Margin(-6, 0, 0, 0)
+		ui.Text(strings.Join(meta, " · ")).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true), style.Margin(-6, 0, 0, 0))
 	})
-	if card.Clicked() && a.can("album") {
-		a.open(route{page: pageAlbum, id: al.ID})
-	}
+	card.OnClick(func() {
+		if a.can("album") {
+			a.open(route{page: pageAlbum, id: id})
+		}
+	})
 }

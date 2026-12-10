@@ -17,27 +17,35 @@ var skeletonScenes = []struct {
 }{
 	{"home", func(a *app) {}},
 	{"playlist", func(a *app) {
-		a.route = route{page: pagePlaylist, src: "fake", id: "7"}
+		a.route.Set(route{page: pagePlaylist, src: "fake", id: "7"})
 		a.loadingPl["7"] = true
 	}},
 	{"search", func(a *app) {
-		a.route = route{page: pageSearch, src: "fake", query: "迷星叫", kind: music.SearchTracks}
-		a.searches[a.route] = &searchData{page: paged{loading: true}}
+		r := route{page: pageSearch, src: "fake", query: "迷星叫", kind: music.SearchTracks}
+		a.route.Set(r)
+		a.searches[r] = &searchData{page: paged{loading: true}}
 	}},
 	{"artists", func(a *app) {
-		a.route = route{page: pageSearch, src: "fake", query: "迷星叫", kind: music.SearchArtists}
-		a.searches[a.route] = &searchData{page: paged{loading: true}}
+		r := route{page: pageSearch, src: "fake", query: "迷星叫", kind: music.SearchArtists}
+		a.route.Set(r)
+		a.searches[r] = &searchData{page: paged{loading: true}}
 	}},
 	{"comments", func(a *app) {
-		a.nowPlaying, a.npPane = true, paneComments
-		a.comments = commentState{track: "\x001", lib: a.library, id: "1", loading: true}
+		a.nowPlaying.Set(true)
+		a.npPane.Set(paneComments)
+		a.comments.track, a.comments.lib, a.comments.id, a.comments.loading = "\x001", a.library, "1", true
+		bump(a.comments.rev)
 	}},
 	{"more-comments", func(a *app) {
-		a.nowPlaying, a.npPane = true, paneComments
-		a.comments = commentState{track: "\x001", lib: a.library, id: "1", loading: true, loaded: true, total: 1, list: []music.Comment{{ID: "1", Text: "好听"}}}
+		a.nowPlaying.Set(true)
+		a.npPane.Set(paneComments)
+		a.comments.track, a.comments.lib, a.comments.id, a.comments.loading = "\x001", a.library, "1", true
+		a.comments.loaded, a.comments.total = true, 1
+		a.comments.list = []music.Comment{{ID: "1", Text: "好听"}}
+		bump(a.comments.rev)
 	}},
-	{"lyrics", func(a *app) { a.nowPlaying, a.npPane = true, paneLyrics }},
-	{"stage", func(a *app) { a.nowPlaying, a.npPane = true, paneStage }},
+	{"lyrics", func(a *app) { a.nowPlaying.Set(true); a.npPane.Set(paneLyrics) }},
+	{"stage", func(a *app) { a.nowPlaying.Set(true); a.npPane.Set(paneStage) }},
 }
 
 func skeletonApp(set func(a *app)) *app {

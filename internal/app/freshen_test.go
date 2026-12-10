@@ -25,7 +25,7 @@ func TestReopenedPlaylistLoadsAnew(t *testing.T) {
 			song("3", "新歌", "某人"),
 		}}, nil
 	}
-	a.route = route{page: pageHome, src: "fake"}
+	a.route.Set(route{page: pageHome, src: "fake"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 

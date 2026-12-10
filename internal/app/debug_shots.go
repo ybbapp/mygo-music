@@ -33,8 +33,8 @@ func init() {
 			time.Sleep(3 * time.Second)
 			shot("1-home", a.win)
 			step(0, func() {
-				a.volume = 0.15
-				a.pl.SetVolume(a.volume)
+				a.volume.Set(0.15)
+				a.pl.SetVolume(0.15)
 				if tracks := a.library.recent; len(tracks) > 0 {
 					a.pl.PlayQueue(tracks, 0)
 				}
@@ -42,10 +42,10 @@ func init() {
 			time.Sleep(3 * time.Second)
 			shot("2-playing", a.win)
 			if a.pl.Current() != nil {
-				step(0, func() { a.nowPlaying = true })
+				step(0, func() { a.nowPlaying.Set(true) })
 				time.Sleep(3 * time.Second)
 				shot("3-now-playing", a.win)
-				step(0, func() { a.npPane = paneQueue })
+				step(0, func() { a.npPane.Set(paneQueue) })
 				time.Sleep(2 * time.Second)
 				shot("4-queue", a.win)
 			}

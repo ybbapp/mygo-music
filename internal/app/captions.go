@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lyrics"
 	"mygo-music/internal/music"
@@ -61,6 +62,7 @@ type captionState struct {
 	work    *captionWork  // the transcription running, or nil
 	failed  string        // the episode the transcription failed for
 	saved   time.Duration // how far the transcript on disk is written down
+	rev     *ui.Signal[int]
 }
 
 // modelState is the model's: whether it is installed, or downloading.
@@ -148,11 +150,13 @@ func (a *app) startModelDownload() {
 	dir, err := modelDir()
 	if err != nil {
 		m.err = T("Couldn't save the model")
+		bump(a.captions.rev)
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.downloading, m.err, m.cancel = true, "", cancel
 	m.done, m.total = 0, speech.ModelSize()
+	bump(a.captions.rev)
 	go func() {
 		// Shown in steps of a megabyte: the download reads far smaller
 		// pieces.
@@ -164,26 +168,23 @@ func (a *app) startModelDownload() {
 			shown = done
 			a.post(func() {
 				m.done, m.total = done, total
-				if a.settingsWin != nil {
-					a.settingsWin.Invalidate()
-				}
+				bump(a.captions.rev)
 			})
 		})
 		a.post(func() {
-			if a.settingsWin != nil {
-				a.settingsWin.Invalidate()
-			}
 			m.downloading, m.cancel = false, nil
 			switch {
 			case err == nil:
 				m.installed, m.checked = true, true
 				a.settings.Captions = true
 				a.settings.save()
+				bump(a.settingsRev)
 				a.syncCaptions()
 			case ctx.Err() != nil:
 			default:
 				m.err = T("The download failed. Check your network and try again.")
 			}
+			bump(a.captions.rev)
 		})
 	}()
 }
@@ -204,6 +205,7 @@ func (a *app) deleteModel() {
 	}
 	a.stopCaptions()
 	m.installed = false
+	bump(a.captions.rev)
 	dir, err := modelDir()
 	if err != nil {
 		return
@@ -230,6 +232,7 @@ func (a *app) syncCaptions() {
 		a.pauseCaptions()
 		a.saveTranscript()
 		cs.program, cs.tr, cs.lines = program, nil, nil
+		bump(cs.rev)
 		if program != "" && a.captionsShown() {
 			a.loadTranscript(program)
 		}
@@ -270,6 +273,7 @@ func (a *app) pauseCaptions() {
 	if w := a.captions.work; w != nil {
 		w.cancel()
 		a.captions.work = nil
+		bump(a.captions.rev)
 	}
 }
 
@@ -304,6 +308,7 @@ func (a *app) transcribe(program string, from, until time.Duration) {
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &captionWork{program: program, from: from, until: until, at: from, cancel: cancel}
 	a.captions.work = w
+	bump(a.captions.rev)
 	go func() {
 		defer src.Close()
 		recognizer.Lock()
@@ -334,6 +339,7 @@ func (a *app) captionSaid(w *captionWork, s speech.Segment) {
 	}
 	cs.tr.Segments = addSegment(cs.tr.Segments, s)
 	cs.lines = speech.Lines(cs.tr.Segments)
+	bump(cs.rev)
 }
 
 // captionHeard marks the episode written down from where w started to at.
@@ -344,6 +350,7 @@ func (a *app) captionHeard(w *captionWork, at time.Duration) {
 	}
 	w.at = max(w.at, at)
 	cs.tr.Spans = addSpan(cs.tr.Spans, span{w.from, at})
+	bump(cs.rev)
 	// Kept a minute at a time, should the app not quit as it should.
 	if at > cs.saved+time.Minute || at < cs.saved {
 		cs.saved = at
@@ -357,12 +364,14 @@ func (a *app) captionDone(w *captionWork, err error, stopped bool) {
 	cs := &a.captions
 	if cs.work == w {
 		cs.work = nil
+		bump(cs.rev)
 	}
 	if w.program != cs.program || cs.tr == nil || stopped {
 		return
 	}
 	if err != nil {
 		cs.failed = w.program
+		bump(cs.rev)
 		a.saveTranscript()
 		return
 	}
@@ -371,6 +380,7 @@ func (a *app) captionDone(w *captionWork, err error, stopped bool) {
 		to = max(w.at, a.pl.Duration())
 	}
 	cs.tr.Spans = addSpan(cs.tr.Spans, span{w.from, to})
+	bump(cs.rev)
 	a.saveTranscript()
 	a.syncCaptions()
 }
@@ -417,6 +427,7 @@ func (a *app) loadTranscript(program string) {
 			if cs.program == program && cs.tr == nil {
 				cs.tr = tr
 				cs.lines = speech.Lines(tr.Segments)
+				bump(cs.rev)
 				a.syncCaptions()
 			}
 		})

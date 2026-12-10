@@ -21,11 +21,13 @@ func (p *Player) Cue(tracks []music.Track) {
 	}
 	p.at = 0
 	p.track = &p.queue[0]
+	p.stateChanged()
 }
 
 // SetLyrics gives the current track lines, as loaded.
 func (p *Player) SetLyrics(lines []lyrics.Line) {
 	p.lyrics, p.lyricsLoaded = lines, true
+	p.stateChanged()
 }
 
 // Hold makes the player play at pos with nothing to play: its position
@@ -33,13 +35,19 @@ func (p *Player) SetLyrics(lines []lyrics.Line) {
 func (p *Player) Hold(pos time.Duration) {
 	p.pending = pos
 	p.playing = true
+	p.posGen++
+	p.stateChanged()
 }
 
 // Attach makes out the current track's audio, playing.
 func (p *Player) Attach(out *audio.Player) {
 	p.out = out
 	p.playing = true
+	p.stateChanged()
 }
 
 // SetStream makes st what the current track streams.
-func (p *Player) SetStream(st *music.Stream) { p.info = st }
+func (p *Player) SetStream(st *music.Stream) {
+	p.info = st
+	p.stateChanged()
+}

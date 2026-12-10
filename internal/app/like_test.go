@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/lyrics"
@@ -108,8 +109,8 @@ func TestNoLikeForEpisodeSourceCantLike(t *testing.T) {
 		t.Error("the episode has a heart")
 	}
 	a.likeCurrent()
-	if a.liked["13"] || a.toast != "" {
-		t.Errorf("liked %v, toast %q", a.liked["13"], a.toast)
+	if a.liked["13"] || a.toast.Peek() != "" {
+		t.Errorf("liked %v, toast %q", a.liked["13"], a.toast.Peek())
 	}
 }
 
@@ -202,8 +203,8 @@ func TestLikeGoesBack(t *testing.T) {
 		t.Fatal("the heart did not fill at once")
 	}
 	runPost(t, ch)
-	if a.liked["7"] || a.toast == "" {
-		t.Errorf("liked %v, toast %q", a.liked["7"], a.toast)
+	if a.liked["7"] || a.toast.Peek() == "" {
+		t.Errorf("liked %v, toast %q", a.liked["7"], a.toast.Peek())
 	}
 }
 
@@ -225,7 +226,7 @@ func TestLikeEpisodeRow(t *testing.T) {
 		t.Fatal("a heart shows with the pointer on no episode")
 	}
 	r, _ := tt.Find(a.shows["5"].episodes[2].Name)
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if err := tt.Click("Like"); err != nil {
 		t.Fatal(err)
@@ -244,13 +245,13 @@ func TestLikeCurrent(t *testing.T) {
 	a.pl.Cue([]music.Track{song("7", "宝船")})
 	a.account = &music.Account{ID: "1"}
 	a.likeCurrent()
-	liking := a.toast
+	liking := a.toast.Peek()
 	if !a.liked["7"] || liking == "" {
 		t.Fatalf("liked %v, toast %q", a.liked["7"], liking)
 	}
 	a.likeCurrent()
-	if a.liked["7"] || a.toast == "" || a.toast == liking {
-		t.Fatalf("unliked: liked %v, toast %q", a.liked["7"], a.toast)
+	if a.liked["7"] || a.toast.Peek() == "" || a.toast.Peek() == liking {
+		t.Fatalf("unliked: liked %v, toast %q", a.liked["7"], a.toast.Peek())
 	}
 }
 
@@ -370,7 +371,8 @@ func stageFrames(t *testing.T, style, path string) {
 		}},
 		{Start: 30560, End: 37140, Text: "曾经的那些发生过的开心和难过", Translation: "The joy and sorrow that once happened"},
 	}}))
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetDark(true)
 	tt.Advance(time.Second)
@@ -399,7 +401,7 @@ func stageFrames(t *testing.T, style, path string) {
 func coveredSong(a *app) music.Track {
 	tr := song("7", "Northern Lights", "Solveig")
 	tr.Album = music.Album{ID: "8", Name: "Polar Night", ImageURL: "cover:polar"}
-	giveCover(a, tr.Album.ImageURL, coverImage(ui.RGB(40, 90, 170), ui.RGB(220, 120, 160)))
+	giveCover(a, tr.Album.ImageURL, coverImage(mygostyle.RGB(40, 90, 170), mygostyle.RGB(220, 120, 160)))
 	return tr
 }
 
@@ -414,7 +416,7 @@ func TestBackdropFrame(t *testing.T) {
 	a.pl.SetLyrics(lyrics.Build("[00:00.00]Written by Solveig\n[00:15.00]The sky goes green at the edges\n[00:20.00]And everyone stops to look\n[00:25.00]Nobody says a word\n[00:30.00]Nobody needs to",
 		"[00:15.00]天边泛起了绿光\n[00:20.00]所有人都停下来看\n[00:25.00]没有人说话\n[00:30.00]也不需要说话"))
 	a.pl.Seek(2500 * time.Millisecond)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1000, 680)
 	tt.SetDark(true)
 	tt.Advance(2 * time.Second)
@@ -458,9 +460,9 @@ func TestSmokeFrames(t *testing.T) {
 		}
 		saveFrame(t, dir, name+".png", strip)
 	}
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	shots("smoke-np", true)
-	a.nowPlaying = false
+	a.nowPlaying.Set(false)
 	shots("smoke-bar", false)
 }
 
@@ -479,7 +481,7 @@ func TestPlayerBarWidths(t *testing.T) {
 	var strip *image.RGBA
 	y := 0
 	for i, w := range widths {
-		tt := ui.NewTester(a.view, w, 600)
+		tt := ui.NewTester(a.view, float32(w), 600)
 		tt.Frame()
 		img := tt.Image()
 		s := float32(img.Bounds().Dx()) / float32(w)
@@ -503,7 +505,7 @@ func TestVolumePopoverFrames(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		a := newTestApp()
 		a.pl.Cue([]music.Track{song("7", "迷星叫", "MyGO!!!!!")})
-		a.volume = 0.63
+		a.volume.Set(0.63)
 		tt := ui.NewTester(a.view, 1000, 600)
 		tt.SetDark(dark)
 		tt.Frame()
@@ -514,8 +516,8 @@ func TestVolumePopoverFrames(t *testing.T) {
 		tt.Click("Volume")
 		tt.Advance(time.Second)
 		tt.Frame()
-		if !a.volumeOpen || !tt.HasText("63%") {
-			t.Fatalf("popover not open: %v %q", a.volumeOpen, tt.Texts())
+		if !a.volumeOpen.Peek() || !tt.HasText("63%") {
+			t.Fatalf("popover not open: %v %q", a.volumeOpen.Peek(), tt.Texts())
 		}
 		img := tt.Image()
 		s := float32(img.Bounds().Dx()) / 1000

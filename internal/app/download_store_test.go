@@ -195,8 +195,8 @@ func TestDownloadStoreDamagedFile(t *testing.T) {
 	ch := posts(a)
 	a.startDownloadStore(path)
 	until(t, ch, func() bool { return a.downloads.store == nil })
-	if a.toast != "Couldn't load the download list" {
-		t.Fatalf("toast %q", a.toast)
+	if a.toast.Peek() != "Couldn't load the download list" {
+		t.Fatalf("toast %q", a.toast.Peek())
 	}
 	b, err := os.ReadFile(path)
 	if err != nil || string(b) != "invalid" {
@@ -287,7 +287,7 @@ func TestDownloadWaitsForSavedList(t *testing.T) {
 	tr.Source = "fake"
 	a.restoreDownloads([]savedDownload{{Track: tr, State: "done"}})
 	a.runDeferredDownloads()
-	if len(a.downloads.history) != 1 || len(a.downloads.deferred) != 0 || a.toast != "Skipped 1 duplicate downloads" {
-		t.Fatalf("history %d, deferred %d, toast %q", len(a.downloads.history), len(a.downloads.deferred), a.toast)
+	if len(a.downloads.history) != 1 || len(a.downloads.deferred) != 0 || a.toast.Peek() != "Skipped 1 duplicate downloads" {
+		t.Fatalf("history %d, deferred %d, toast %q", len(a.downloads.history), len(a.downloads.deferred), a.toast.Peek())
 	}
 }

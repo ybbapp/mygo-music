@@ -26,7 +26,7 @@ func radioApp() (*app, chan func()) {
 	without(a, "isLiked")
 	a.account = &music.Account{ID: "1"}
 	a.stations, a.stationsOnce = []music.Station{{ID: "st", Name: "Night Drive"}}, true
-	a.route = route{page: pageStations, src: "fake"}
+	a.route.Set(route{page: pageStations, src: "fake"})
 	return a, ch
 }
 
@@ -53,8 +53,8 @@ func TestStationPlaysAndGoesOn(t *testing.T) {
 		t.Fatalf("asked station %q", id)
 	}
 	until(t, ch, func() bool { return a.pl.Radio() != "" })
-	if a.pl.Radio() != radioName("fake", &a.stations[0]) || a.pl.Current().ID != "1" || a.radioStarting != "" {
-		t.Fatalf("radio %q, playing %+v, starting %q", a.pl.Radio(), a.pl.Current(), a.radioStarting)
+	if a.pl.Radio() != radioName("fake", &a.stations[0]) || a.pl.Current().ID != "1" || a.radioStarting.Get() != "" {
+		t.Fatalf("radio %q, playing %+v, starting %q", a.pl.Radio(), a.pl.Current(), a.radioStarting.Get())
 	}
 	wait(t, asked, "more songs")
 	until(t, ch, func() bool { return len(a.pl.Queue()) > 2 })
@@ -70,8 +70,8 @@ func TestStationPlayingGoesOn(t *testing.T) {
 	a.pl.Cue(sourced(song("1", "一"), song("2", "二"), song("3", "三")))
 	a.pl.AttachRadio(radioName("fake", &a.stations[0]), func(func([]music.Track)) {})
 	a.playStation(a.library, &a.stations[0])
-	if a.radioStarting != "" {
-		t.Errorf("starting %q", a.radioStarting)
+	if a.radioStarting.Get() != "" {
+		t.Errorf("starting %q", a.radioStarting.Get())
 	}
 }
 
@@ -85,16 +85,16 @@ func TestStationWithNothingToPlay(t *testing.T) {
 	fake(a).stationNext = func(string) ([]music.Track, error) { asked++; return []music.Track{unavailable}, nil }
 	a.playStation(a.library, &a.stations[0])
 	runPost(t, ch)
-	if asked != 3 || a.pl.Radio() != "" || a.pl.Current() != nil || a.toast == "" || a.radioStarting != "" {
-		t.Fatalf("asked %d times, radio %q, toast %q, starting %q", asked, a.pl.Radio(), a.toast, a.radioStarting)
+	if asked != 3 || a.pl.Radio() != "" || a.pl.Current() != nil || a.toast.Get() == "" || a.radioStarting.Get() != "" {
+		t.Fatalf("asked %d times, radio %q, toast %q, starting %q", asked, a.pl.Radio(), a.toast.Get(), a.radioStarting.Get())
 	}
 
-	a.toast = ""
+	a.toast.Set("")
 	fake(a).stationNext = func(string) ([]music.Track, error) { return nil, errors.New("offline") }
 	a.playStation(a.library, &a.stations[0])
 	runPost(t, ch)
-	if a.pl.Radio() != "" || a.toast == "" {
-		t.Errorf("radio %q, toast %q", a.pl.Radio(), a.toast)
+	if a.pl.Radio() != "" || a.toast.Get() == "" {
+		t.Errorf("radio %q, toast %q", a.pl.Radio(), a.toast.Get())
 	}
 }
 
@@ -104,7 +104,7 @@ func TestStationSignedOut(t *testing.T) {
 	a.account = nil
 	fake(a).stationNext = func(string) ([]music.Track, error) { t.Error("asked the station"); return nil, nil }
 	a.playStation(a.library, &a.stations[0])
-	if !a.signIn.open {
+	if !a.signIn.open.Get() {
 		t.Error("didn't ask to sign in")
 	}
 }
@@ -116,7 +116,7 @@ func TestLeaveRadio(t *testing.T) {
 	a.pl.Cue(sourced(song("1", "晚风"), song("2", "推荐的歌"), song("3", "下一首")))
 	a.pl.SetLyrics(nil)
 	a.pl.AttachRadio(radioName("fake", &a.stations[0]), func(func([]music.Track)) {})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
