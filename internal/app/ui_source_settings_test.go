@@ -625,3 +625,29 @@ func TestComboboxSettingRefreshAfterSave(t *testing.T) {
 		t.Fatal("a late response replaced the new list with old options")
 	}
 }
+
+// Save and Discard stay hidden on untouched password and combobox fields until edited.
+func TestTypedSettingActionsAppearOnlyWhenDirty(t *testing.T) {
+	for _, st := range []music.Setting{
+		{Key: "secret", Type: "password", Label: "API Key"},
+		{Key: "model", Type: "combobox", Label: "Model"},
+	} {
+		t.Run(st.Type, func(t *testing.T) {
+			a := newTestApp()
+			posts(a)
+			src := fake(a)
+			src.vals[st.Key] = "initial"
+			tt := settingTester(a, st)
+			tt.Frame()
+			if _, ok := tt.AccessByRole(ui.RoleButton, "Save changes"); ok {
+				t.Fatal("Save changes shown before editing")
+			}
+			clickSettingRole(t, tt, ui.RoleTextField, st.Label)
+			tt.Type("x")
+			tt.Frame()
+			if _, ok := tt.AccessByRole(ui.RoleButton, "Save changes"); !ok {
+				t.Fatal("Save changes missing after editing")
+			}
+		})
+	}
+}

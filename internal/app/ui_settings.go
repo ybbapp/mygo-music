@@ -818,7 +818,7 @@ func (a *app) sourceSetting(lib *library, st music.Setting, p palette) {
 			}
 		}
 		in := ui.TextInput(text).OnSubmit(save)
-		in.Key("value").Style(style.AlignSelf(style.Start), style.Width(320), style.MaxWidth(style.Percent(100)), style.FontSize(13)).Label(st.Label).OnFocus(func(focused bool) {
+		in.Key("value").Style(style.Width(style.Percent(100)), style.FontSize(13)).Label(st.Label).OnFocus(func(focused bool) {
 			if !focused {
 				save()
 			}

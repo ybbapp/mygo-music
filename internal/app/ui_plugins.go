@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"mygo-music/internal/local"
+	"mygo-music/internal/music"
 	"mygo-music/internal/plugin"
 )
 
@@ -503,14 +504,53 @@ func (a *app) pluginCard(lib *library, p palette) {
 			a.pluginPermissions(lib, g, p)
 		}
 		if len(info.Settings) > 0 {
-			ui.Box().Key("settings").Style(
-				style.Columns(func() style.TrackList { return style.Repeat(a.settingColumns(), style.Fr(1)) }),
-				style.GapX(24), style.GapY(14),
-			).Children(func() {
-				for _, st := range info.Settings {
-					a.sourceSetting(lib, st, p)
+			a.pluginSettings(lib, info.Settings, p)
+		}
+	})
+}
+
+// pluginSettings lays out a plugin's settings cleanly: consecutive items sharing
+// a Section are grouped with a subtle divider and title, boolean switches span
+// full width instead of colliding with text inputs, and field controls line up
+// in a balanced grid.
+func (a *app) pluginSettings(lib *library, settings []music.Setting, p palette) {
+	ui.Column().Key("settings").Style(style.Gap(16)).Children(func() {
+		for i := 0; i < len(settings); {
+			section := settings[i].Section
+			end := i + 1
+			for end < len(settings) && settings[end].Section == section {
+				end++
+			}
+			group := settings[i:end]
+			if i > 0 {
+				ui.Box().Style(style.Height(1), style.Background(p.hairline))
+			}
+			ui.Column().Key(i).Style(style.Gap(12)).Children(func() {
+				if section != "" {
+					ui.Text(section).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.muted))
+				}
+				for j := 0; j < len(group); {
+					if group[j].Type == "boolean" {
+						a.sourceSetting(lib, group[j], p)
+						j++
+						continue
+					}
+					runEnd := j + 1
+					for runEnd < len(group) && group[runEnd].Type != "boolean" {
+						runEnd++
+					}
+					ui.Box().Key(j).Style(
+						style.Columns(func() style.TrackList { return style.Repeat(a.settingColumns(), style.Fr(1)) }),
+						style.GapX(24), style.GapY(14),
+					).Children(func() {
+						for _, st := range group[j:runEnd] {
+							a.sourceSetting(lib, st, p)
+						}
+					})
+					j = runEnd
 				}
 			})
+			i = end
 		}
 	})
 }

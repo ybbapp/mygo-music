@@ -127,7 +127,22 @@ func (a *app) typedSourceSetting(lib *library, st music.Setting, p palette) bool
 					}
 				}
 			})
-		case "password", "combobox":
+		case "password":
+			ui.Text(st.Label).Style(s.FontSize(12.5), s.FontWeight(500))
+			text := ui.NewSignal(draft.value)
+			ui.Watch(func() string {
+				a.settingEditsRev.Get()
+				return getDraft().value
+			}, func(v, _ string) { text.Set(v) })
+			ui.TextInput(text).Password(true).Key("value").
+				Style(s.Width(s.Percent(100)), s.FontSize(13)).
+				Label(st.Label).Disabled(savingFn).OnChange(func() {
+				d := getDraft()
+				d.value = text.Peek()
+				d.val.Set(d.value)
+				bump(a.settingEditsRev)
+			})
+		case "combobox":
 			ui.Text(st.Label).Style(s.FontSize(12.5), s.FontWeight(500))
 			text := ui.NewSignal(draft.value)
 			ui.Watch(func() string {
@@ -141,25 +156,15 @@ func (a *app) typedSourceSetting(lib *library, st music.Setting, p palette) bool
 				bump(a.settingEditsRev)
 				return d
 			}
-			input := ui.TextInput(text).Password(st.Type == "password")
-			if st.Type == "combobox" {
-				input.OnSubmit(func() { a.keepTypedSetting(lib, st.Key, getDraft()) })
-			}
-			input.Key("value").
-				Style(s.AlignSelf(s.Start), s.Width(320), s.MaxWidth(s.Percent(100)), s.FontSize(13)).
-				Label(st.Label).Disabled(savingFn).OnChange(func() {
-				edit(text.Peek())
-			})
-			if st.Type == "combobox" {
-				a.settingCombobox(lib, st, savingFn, func(value string) {
-					a.keepTypedSetting(lib, st.Key, edit(value))
-				}, p)
-			}
+			a.settingCombobox(lib, st, text, savingFn, edit, func(value string) {
+				a.keepTypedSetting(lib, st.Key, edit(value))
+			}, p)
 		}
 
 		showActions := ui.NewMemo(func() bool {
 			a.settingEditsRev.Get()
-			return st.Type == "password" || st.Type == "combobox" || getDraft().failed
+			d := getDraft()
+			return d.failed || d.value != d.source
 		})
 		ui.Show(showActions.Get, func() {
 			disabled := ui.NewMemo(func() bool {
@@ -203,9 +208,21 @@ type settingOptionsResult struct {
 	err     error
 }
 
-func (a *app) settingCombobox(lib *library, st music.Setting, settingSaving func() bool, choose func(string), p palette) {
+func (a *app) settingCombobox(lib *library, st music.Setting, text *ui.Signal[string], settingSaving func() bool, edit func(string) *settingEdit, choose func(string), p palette) {
 	loader, ok := lib.src.(music.OptionLoader)
+	renderInput := func(inline bool) {
+		in := ui.TextInput(text).OnSubmit(func() { a.keepTypedSetting(lib, st.Key, edit(text.Peek())) })
+		if inline {
+			in.Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.FontSize(13))
+		} else {
+			in.Style(s.Width(s.Percent(100)), s.FontSize(13))
+		}
+		in.Key("value").Label(st.Label).Disabled(settingSaving).OnChange(func() {
+			edit(text.Peek())
+		})
+	}
 	if !ok {
+		renderInput(false)
 		return
 	}
 	if lib.settingChoices == nil {
@@ -223,17 +240,21 @@ func (a *app) settingCombobox(lib *library, st music.Setting, settingSaving func
 		return a.settingSaves[lib] != nil
 	})
 	load := func() { a.loadSettingChoices(result, loader, st.Key) }
-	anchor := ui.Button(T("Browse options")).Key("choices").Style(s.AlignSelf(s.Start)).
-		Label(Tf("Browse options for %s", st.Label)).Disabled(settingSaving).OnClick(func() {
-		if open.Peek() {
-			open.Set(false)
-			return
-		}
-		query.Set("")
-		if current := result.Peek(); current != nil && current.err != nil {
-			result.Set(nil)
-		}
-		open.Set(true)
+	var anchor ui.Element
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Width(s.Percent(100))).Children(func() {
+		renderInput(true)
+		anchor = ui.Button(T("Browse options")).Key("choices").Style(s.NoShrink(true)).
+			Label(Tf("Browse options for %s", st.Label)).Disabled(settingSaving).OnClick(func() {
+			if open.Peek() {
+				open.Set(false)
+				return
+			}
+			query.Set("")
+			if current := result.Peek(); current != nil && current.err != nil {
+				result.Set(nil)
+			}
+			open.Set(true)
+		})
 	})
 	ui.Watch(func() bool {
 		return open.Get() && !saving.Get() && result.Get() == nil

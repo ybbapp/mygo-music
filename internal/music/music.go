@@ -320,6 +320,7 @@ type Setting struct {
 	// an option's Value. Combobox accepts any string and asks OptionLoader for
 	// searchable suggestions. No defaults or migrations are applied to storage.
 	Type    string          `json:"type,omitempty"`
+	Section string          `json:"section,omitempty"`
 	Options []SettingOption `json:"options,omitempty"`
 }
 

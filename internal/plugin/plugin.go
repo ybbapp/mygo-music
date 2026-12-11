@@ -655,7 +655,7 @@ func (p *Plugin) Info() music.Info {
 	info.Name = p.t(info.Name)
 	info.Settings = slices.Clone(info.Settings)
 	for i, st := range info.Settings {
-		info.Settings[i].Label, info.Settings[i].Help = p.t(st.Label), p.t(st.Help)
+		info.Settings[i].Label, info.Settings[i].Help, info.Settings[i].Section = p.t(st.Label), p.t(st.Help), p.t(st.Section)
 		info.Settings[i].Options = slices.Clone(st.Options)
 		for j, option := range st.Options {
 			info.Settings[i].Options[j].Label = p.t(option.Label)
