@@ -2,6 +2,16 @@
 
 All notable changes to MyGo Music are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.30] - 2026-12-12
+
+### Added
+
+- Plugins can declare searchable dynamic `combobox` settings (backed by an optional `settingOptions({ key })` export with `value`, `label`, and `detail` metadata) and group settings into titled `section`s.
+
+### Changed
+
+- Polished plugin settings cards: `combobox` inputs and option buttons sit inline, inputs fill their column width, boolean switches span full width, and Save/Discard buttons appear only when there are unsaved changes or a save error.
+
 ## [0.1.29] - 2026-12-11
 
 ### Changed
@@ -293,6 +303,7 @@ All notable changes to MyGo Music are written down here. Versions follow [Semant
 
 The first release: a native music player that plays your local files and gets everything else from plugins.
 
+[0.1.30]: https://github.com/ybbapp/mygo-music/compare/v0.1.29...v0.1.30
 [0.1.29]: https://github.com/ybbapp/mygo-music/compare/v0.1.28...v0.1.29
 [Upstream 0.1.26]: https://github.com/egoist/mygo-music/compare/v0.1.25...v0.1.26
 [Upstream 0.1.25]: https://github.com/egoist/mygo-music/compare/v0.1.24...v0.1.25
