@@ -60,6 +60,8 @@ type library struct {
 	caps    map[string]bool // what it can do
 	started bool            // what it lists was asked for
 
+	settingChoices map[string]*ui.Signal[*settingOptionsResult] // cached plugin choices by setting key
+
 	account      *music.Account
 	accountBusy  bool // it's being asked who's signed in
 	accountAsked bool // it has said who's signed in, or failed to

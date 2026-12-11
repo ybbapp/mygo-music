@@ -869,6 +869,7 @@ func (a *app) saveSetting(lib *library, key, value string, done func(error)) {
 	previous := a.settingSaves[lib]
 	finished := make(chan struct{})
 	a.settingSaves[lib] = finished
+	bump(a.settingEditsRev)
 	go func() {
 		if previous != nil {
 			<-previous
@@ -876,6 +877,7 @@ func (a *app) saveSetting(lib *library, key, value string, done func(error)) {
 		err := lib.src.SetSetting(key, value)
 		close(finished)
 		a.post(func() {
+			defer bump(a.settingEditsRev)
 			if a.settingSaves[lib] == finished {
 				delete(a.settingSaves, lib)
 			}
@@ -888,6 +890,11 @@ func (a *app) saveSetting(lib *library, key, value string, done func(error)) {
 			if err != nil {
 				a.toast.Set(Tf("Couldn't keep the setting: %s", err.Error()))
 				return
+			}
+			for other, result := range lib.settingChoices {
+				if other != key {
+					result.Set(nil)
+				}
 			}
 			lib.needsSetup, lib.askedSetup, lib.setupReason = false, false, ""
 			a.libraryChanged(lib)

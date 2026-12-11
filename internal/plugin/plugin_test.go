@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -196,6 +197,71 @@ func TestNetworkPermission(t *testing.T) {
 	got, err := allowed.Suggest("a")
 	if err != nil || len(got) != 1 {
 		t.Errorf("fetch to the host named: %v, %v", got, err)
+	}
+}
+
+// Settings options reach both configured endpoints under wildcard permission and return their display details.
+func TestSettingOptions(t *testing.T) {
+	models := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" || r.Header.Get("Authorization") != "Bearer test-key" {
+			http.Error(w, "wrong request", http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"id":"proxy/model"}]}`)
+	}))
+	defer models.Close()
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			http.Error(w, "unexpected credentials", http.StatusBadRequest)
+			return
+		}
+		fmt.Fprint(w, `{"name":"Public name","detail":"128K ctx"}`)
+	}))
+	defer catalog.Close()
+	source := fmt.Sprintf(`
+export async function settingOptions({ key }) {
+  if (key !== "model") throw new Error("unknown setting: " + key);
+  const options = await fetch(host.setting("base") + "/models", {
+    headers: { authorization: "Bearer " + host.setting("key") },
+  });
+  if (!options.ok) throw new Error("model list failed");
+  const { data } = await options.json();
+  const meta = await fetch(%q);
+  if (!meta.ok) throw new Error("catalog failed");
+  const { name, detail } = await meta.json();
+  return data.map(({ id }) => ({ value: id, label: name, detail }));
+}`, catalog.URL)
+	p := load(t, `{"id":"x","permissions":{"network":["*"]}}`, source)
+	denied := load(t, plain, source)
+	for _, plugin := range []*Plugin{p, denied} {
+		for key, value := range map[string]string{"base": models.URL, "key": "test-key"} {
+			if err := plugin.SetSetting(key, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	want := []music.SettingOption{{Value: "proxy/model", Label: "Public name", Detail: "128K ctx"}}
+	if got, err := p.SettingOptions("model"); err != nil || !slices.Equal(got, want) {
+		t.Fatalf("options = %+v, %v", got, err)
+	}
+	if _, err := p.SettingOptions("other"); err == nil || !strings.Contains(err.Error(), "unknown setting: other") {
+		t.Fatalf("error = %v", err)
+	}
+	if _, err := denied.SettingOptions("model"); err == nil {
+		t.Fatal("fetch got through with no network permission")
+	}
+	none := load(t, plain, `export function recent() { return []; }`)
+	if _, err := none.SettingOptions("model"); !errors.Is(err, music.ErrUnsupported) {
+		t.Fatalf("missing export error = %v", err)
+	}
+}
+
+// Option loaders reject numeric values instead of silently converting them to string IDs.
+func TestSettingOptionsRejectsMalformedReply(t *testing.T) {
+	p := load(t, plain, `export function settingOptions() { return [{ value: 123, label: "Model" }]; }`)
+	var typeErr *json.UnmarshalTypeError
+	if _, err := p.SettingOptions("model"); !errors.As(err, &typeErr) {
+		t.Fatalf("numeric value error = %v", err)
 	}
 }
 

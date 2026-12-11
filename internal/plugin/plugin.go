@@ -672,6 +672,15 @@ func (p *Plugin) Info() music.Info {
 // compiling it, without running anything, so the views can ask at any time.
 func (p *Plugin) Can(what string) bool { return p.exports[what] }
 
+func (p *Plugin) SettingOptions(key string) ([]music.SettingOption, error) {
+	if !p.Can("settingOptions") {
+		return nil, music.ErrUnsupported
+	}
+	var out []music.SettingOption
+	err := p.call("settingOptions", map[string]string{"key": key}, &out)
+	return out, err
+}
+
 func (p *Plugin) Setting(key string) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -701,3 +710,4 @@ func (p *Plugin) SetSetting(key, value string) error {
 var _ music.Source = (*Plugin)(nil)
 var _ music.Recorder = (*Plugin)(nil)
 var _ music.Prompter = (*Plugin)(nil)
+var _ music.OptionLoader = (*Plugin)(nil)

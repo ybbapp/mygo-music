@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -373,5 +374,254 @@ func TestTypedSettingFrames(t *testing.T) {
 			settled(tt)
 			saveFrame(t, dir, fmt.Sprintf("setting-types-%d-dark-%v", width, dark), tt.Image())
 		}
+	}
+}
+
+type optionSettingSource struct {
+	*settingSource
+	options func(string) ([]music.SettingOption, error)
+}
+
+func (s *optionSettingSource) SettingOptions(key string) ([]music.SettingOption, error) {
+	return s.options(key)
+}
+
+var modelSetting = music.Setting{Key: "model", Type: "combobox", Label: "Model"}
+
+func openModelChoices(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	clickSettingRole(t, tt, ui.RoleButton, "Browse options for Model")
+}
+
+// Enter saves the exact custom value even when the source has no option loader.
+func TestComboboxSettingSubmit(t *testing.T) {
+	a := newTestApp()
+	post := posts(a)
+	src := newSettingSource(a)
+	kept := make(chan string, 1)
+	src.setSetting = func(key, value string) error {
+		src.putSetting(key, value)
+		kept <- value
+		return nil
+	}
+	tt := settingTester(a, modelSetting)
+	tt.Frame()
+	clickSettingRole(t, tt, ui.RoleTextField, "Model")
+	tt.Type(" custom/model ")
+	tt.Key(0, ui.KeyTab)
+	select {
+	case <-kept:
+		t.Fatal("blur saved an unsubmitted draft")
+	default:
+	}
+	clickSettingRole(t, tt, ui.RoleTextField, "Model")
+	tt.Key(0, ui.KeyEnter)
+	if got := wait(t, kept, "submitted model"); got != " custom/model " {
+		t.Fatalf("saved %q", got)
+	}
+	runPost(t, post)
+}
+
+// Opening the picker loads options in the background, and filtering by ID, label or detail keeps the value selectable.
+func TestComboboxSettingSelect(t *testing.T) {
+	a := newTestApp()
+	post := posts(a)
+	src := &optionSettingSource{settingSource: newSettingSource(a)}
+	a.library.src = src
+	src.putSetting("model", "proxy/model-2")
+	asked := make(chan string, 1)
+	release := make(chan struct{})
+	defer close(release)
+	src.options = func(key string) ([]music.SettingOption, error) {
+		asked <- key
+		<-release
+		return []music.SettingOption{
+			{Value: "proxy/model-1", Label: "Helpful model", Detail: "128K ctx"},
+			{Value: "proxy/model-2", Label: "Other model", Detail: "8K ctx"},
+		}, nil
+	}
+	kept := make(chan string, 1)
+	src.setSetting = func(key, value string) error {
+		src.putSetting(key, value)
+		kept <- key + "=" + value
+		return nil
+	}
+	tt := settingTester(a, modelSetting)
+	tt.Frame()
+	openModelChoices(t, tt)
+	if got := wait(t, asked, "requested options"); got != modelSetting.Key {
+		t.Fatalf("asked for %q", got)
+	}
+	tt.Frame()
+	if n, ok := tt.AccessByRole(ui.RoleButton, "Refresh options"); !ok || !n.Disabled {
+		t.Fatal("could start a duplicate request while options were loading")
+	}
+	release <- struct{}{}
+	runPost(t, post)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	clickSettingRole(t, tt, ui.RoleTextField, "Model")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("unsaved/model")
+	openModelChoices(t, tt)
+	clickSettingRole(t, tt, ui.RoleButton, "proxy/model-2")
+	if in, ok := tt.AccessByRole(ui.RoleTextField, "Model"); !ok || in.Value != "proxy/model-2" {
+		t.Fatal("selecting the saved option did not replace the draft")
+	}
+	openModelChoices(t, tt)
+	for _, query := range []string{"MODEL-1", "HELPFUL", "128k CTX"} {
+		clickSettingRole(t, tt, ui.RoleTextField, "Search options")
+		tt.Key(ui.Cmd, ui.KeyA)
+		tt.Type(query)
+		if _, ok := tt.AccessByRole(ui.RoleButton, "proxy/model-2"); ok {
+			t.Fatalf("search %q left an unrelated option selectable", query)
+		}
+		if _, ok := tt.AccessByRole(ui.RoleButton, "proxy/model-1"); !ok {
+			t.Fatalf("search %q hid the matching option", query)
+		}
+	}
+	clickSettingRole(t, tt, ui.RoleButton, "proxy/model-1")
+	if got := wait(t, kept, "selected option"); got != "model=proxy/model-1" {
+		t.Fatalf("saved %q", got)
+	}
+	runPost(t, post)
+}
+
+// A failed model request shows its reason and leaves a custom ID editable, discardable and savable.
+func TestComboboxSettingCustomAfterError(t *testing.T) {
+	a := newTestApp()
+	post := posts(a)
+	src := &optionSettingSource{settingSource: newSettingSource(a)}
+	a.library.src = src
+	src.putSetting("model", "existing")
+	errLoad := errors.New("server refused the request")
+	src.options = func(string) ([]music.SettingOption, error) { return nil, errLoad }
+	kept := make(chan string, 1)
+	src.setSetting = func(key, value string) error { kept <- key + "=" + value; return nil }
+	tt := settingTester(a, modelSetting)
+	tt.Frame()
+	clickSettingRole(t, tt, ui.RoleTextField, "Model")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("discard me")
+	openModelChoices(t, tt)
+	runPost(t, post)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !slices.ContainsFunc(tt.AccessAll(), func(node ui.AccessInfo) bool {
+		return node.Role == ui.RoleText && strings.Contains(node.Name, errLoad.Error())
+	}) {
+		t.Fatal("model loading error was hidden")
+	}
+	if in, ok := tt.AccessByRole(ui.RoleTextField, "Model"); !ok || in.Value != "discard me" {
+		t.Fatal("opening the list lost the unsaved ID")
+	}
+	clickSettingRole(t, tt, ui.RoleButton, "Discard changes")
+	if in, ok := tt.AccessByRole(ui.RoleTextField, "Model"); !ok || in.Value != "existing" {
+		t.Fatal("discard did not restore the saved ID")
+	}
+	clickSettingRole(t, tt, ui.RoleTextField, "Model")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("private/team-v2:latest")
+	clickSettingRole(t, tt, ui.RoleButton, "Save changes")
+	if got := wait(t, kept, "custom model ID"); got != "model=private/team-v2:latest" {
+		t.Fatalf("saved %q", got)
+	}
+}
+
+// A cached model list is reused until explicitly refreshed or another setting is saved.
+func TestComboboxSettingRefreshAfterSave(t *testing.T) {
+	a := newTestApp()
+	post := posts(a)
+	src := &optionSettingSource{settingSource: newSettingSource(a)}
+	a.library.src = src
+	delete(a.library.caps, "account")
+	delete(a.library.caps, "playlists")
+	src.putSetting("url", "old")
+	type optionRequest struct {
+		url   string
+		reply chan string
+	}
+	asked := make(chan optionRequest, 4)
+	stop := make(chan struct{})
+	defer close(stop)
+	src.options = func(string) ([]music.SettingOption, error) {
+		request := optionRequest{url: src.Setting("url"), reply: make(chan string, 1)}
+		asked <- request
+		select {
+		case value := <-request.reply:
+			return []music.SettingOption{{Value: value}}, nil
+		case <-stop:
+			return nil, nil
+		}
+	}
+	saving := make(chan struct{})
+	allowSave := make(chan struct{})
+	src.setSetting = func(key, value string) error {
+		close(saving)
+		select {
+		case <-allowSave:
+		case <-stop:
+		}
+		src.putSetting(key, value)
+		return nil
+	}
+	tt := ui.NewTester(func() {
+		p := paletteFor(ui.Current().Theme())
+		ui.Column().Style(style.Gap(12)).Children(func() {
+			a.sourceSetting(a.library, music.Setting{Key: "url", Label: "Server address"}, p)
+			a.sourceSetting(a.library, modelSetting, p)
+		})
+	}, 640, 500)
+	tt.Frame()
+	openModelChoices(t, tt)
+	initial := wait(t, asked, "initial load")
+	if initial.url != "old" {
+		t.Fatalf("queried %q", initial.url)
+	}
+	initial.reply <- "old/model"
+	runPost(t, post)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	openModelChoices(t, tt)
+	if _, ok := tt.AccessByRole(ui.RoleButton, "old/model"); !ok {
+		t.Fatal("reopening did not reuse the cached list")
+	}
+	clickSettingRole(t, tt, ui.RoleButton, "Refresh options")
+	refresh := wait(t, asked, "explicit refresh")
+	if refresh.url != "old" {
+		t.Fatalf("refreshed %q", refresh.url)
+	}
+	tt.Key(0, ui.KeyEscape)
+	clickSettingRole(t, tt, ui.RoleTextField, "Server address")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("new")
+	tt.Key(0, ui.KeyEnter)
+	wait(t, saving, "server address save")
+	openModelChoices(t, tt)
+	if refresh, ok := tt.AccessByRole(ui.RoleButton, "Refresh options"); !ok || !refresh.Disabled {
+		t.Fatal("refresh was available before the address finished saving")
+	}
+	close(allowSave)
+	runPost(t, post)
+	tt.Frame()
+	reload := wait(t, asked, "load after changing address")
+	if reload.url != "new" {
+		t.Fatalf("queried stale address %q", reload.url)
+	}
+	reload.reply <- "new/model"
+	until(t, post, func() bool {
+		result := a.library.settingChoices[modelSetting.Key].Peek()
+		return result != nil && !result.loading
+	})
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "new/model"); !ok {
+		t.Fatal("the newly loaded model was unavailable")
+	}
+	refresh.reply <- "old/late-result"
+	runPost(t, post)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "old/late-result"); ok {
+		t.Fatal("a late response replaced the new list with old options")
 	}
 }

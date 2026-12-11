@@ -314,18 +314,25 @@ type Setting struct {
 	Help  string `json:"help,omitempty"`
 	// Link is where to get the value.
 	Link string `json:"link,omitempty"`
-	// Type is text (also the default), password, boolean or select. Unknown
+	// Type is text (also the default), password, boolean, select or combobox. Unknown
 	// types remain editable as text, so older and newer manifests can coexist.
 	// Values are still strings: boolean writes "true"/"false"; select writes
-	// an option's Value. No defaults or migrations are applied to storage.
+	// an option's Value. Combobox accepts any string and asks OptionLoader for
+	// searchable suggestions. No defaults or migrations are applied to storage.
 	Type    string          `json:"type,omitempty"`
 	Options []SettingOption `json:"options,omitempty"`
 }
 
-// SettingOption separates a select's persisted value from its translated label.
+// SettingOption separates the persisted value from what the listener sees.
 type SettingOption struct {
-	Value string `json:"value"`
-	Label string `json:"label"`
+	Value  string `json:"value"`
+	Label  string `json:"label"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// OptionLoader supplies suggestions using the source's saved settings.
+type OptionLoader interface {
+	SettingOptions(key string) ([]SettingOption, error)
 }
 
 // Info is how a source introduces itself.
