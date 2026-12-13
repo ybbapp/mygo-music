@@ -2,6 +2,12 @@
 
 All notable changes to MyGo Music are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.1.31] - 2026-12-14
+
+### Added
+
+- Merged upstream v0.1.27 with MCP playback controls and new Play Next and Add to Queue actions.
+
 ## [Upstream 0.1.27] - 2026-12-13
 
 ### Added
@@ -315,6 +321,7 @@ All notable changes to MyGo Music are written down here. Versions follow [Semant
 
 The first release: a native music player that plays your local files and gets everything else from plugins.
 
+[0.1.31]: https://github.com/ybbapp/mygo-music/compare/v0.1.30...v0.1.31
 [Upstream 0.1.27]: https://github.com/egoist/mygo-music/compare/v0.1.26...v0.1.27
 [0.1.30]: https://github.com/ybbapp/mygo-music/compare/v0.1.29...v0.1.30
 [0.1.29]: https://github.com/ybbapp/mygo-music/compare/v0.1.28...v0.1.29
