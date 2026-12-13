@@ -20,13 +20,25 @@ func (a *app) songMenu(tr *music.Track, size float32, color s.Color) ui.Element 
 }
 
 // songItems builds the menu of what can be done with tr, behind its dots
-// or a right click on its row: copying its title, its title with its
+// or a right click on its row: playing it next or last, copying its title, its title with its
 // artists, or the link to its page, downloading it, opening its artists',
 // album's or show's, and adding it to a playlist or taking it out of pid, the
 // playlist it is listed in, if set; as far as its source can.
 func (a *app) songItems(tr *music.Track, pid string) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
 		lib := a.trackLib(tr)
+		// Into the queue, but the song playing, already there.
+		if cur := a.pl.Current(); !tr.Unavailable && (cur == nil || !sameTrack(cur, tr)) {
+			m.Item(T("Play Next")).OnClick(func() {
+				a.pl.PlayNext([]music.Track{*tr})
+				a.toast.Set(T("Playing next"))
+			})
+			m.Item(T("Add to Queue")).OnClick(func() {
+				a.pl.Enqueue([]music.Track{*tr})
+				a.toast.Set(T("Added to the queue"))
+			})
+			m.Separator()
+		}
 		m.Item(T("Copy Title")).OnClick(func() {
 			copyText(tr.Name)
 		})

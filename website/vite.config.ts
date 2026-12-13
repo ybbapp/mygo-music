@@ -6,10 +6,19 @@ import { pluginQuery, pluginsFrom } from './src/plugins'
 // The latest release, with its installers, for the download page to link
 // to. It's fetched once, as the site is built: a release that is published
 // later is linked to once the site is built again. GH_TOKEN or GITHUB_TOKEN,
-// if set, is sent with the request, for the API's rate limit.
-const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN
-const github = (path: string) =>
-  fetch(`https://api.github.com${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {} })
+// if set, is sent with the request, for the API's rate limit. One GitHub
+// refuses, as once it has expired, is let go: what's asked is public, and a
+// build broke on it.
+let token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN
+const github = async (path: string): Promise<Response> => {
+  const res = await fetch(`https://api.github.com${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {} })
+  if (res.status === 401 && token) {
+    console.warn('GitHub refused GH_TOKEN or GITHUB_TOKEN (401): asking without it. Replace the token in the build settings.')
+    token = undefined
+    return github(path)
+  }
+  return res
+}
 
 async function latestRelease() {
   const res = await github('/repos/egoist/mygo-music/releases/latest')

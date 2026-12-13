@@ -664,6 +664,10 @@ func (a *app) settingsSections(p palette) []settingsSection {
 		add("podcasts", T("Podcasts"), iconPodcast, func(row settingsRow, block settingsBlock) { a.captionSettings(row) })
 	}
 
+	add("agents", T("Coding Agents"), iconTerminal, func(row settingsRow, block settingsBlock) {
+		a.agentSettings(p, row, block)
+	})
+
 	add("experiments", T("Experiments"), iconFlask, func(row settingsRow, block settingsBlock) {
 		row(T("Smoke on the Progress Bar"), T("The progress bar turns into a light trailing smoke, moving with the music. Uses a little more power."), func() {
 			settingsSwitch("smoke", T("Smoke on the Progress Bar"),

@@ -986,6 +986,66 @@ main {
 .feature.wide {
   grid-column: span 2;
 }
+.feature.full {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  grid-auto-rows: min-content;
+  column-gap: 40px;
+  align-content: center;
+}
+.feature.full > :not(.agent-session) {
+  grid-column: 1;
+}
+.agent-session {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px 18px;
+  border-radius: 14px;
+  background: #18181b;
+  color: #e4e4e7;
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.06), 0 18px 40px -24px rgb(0 0 0 / 0.6);
+}
+.agent-session p {
+  margin: 0;
+  font: inherit;
+  color: #d4d4d8;
+}
+.agent-bar {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.agent-bar i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #3f3f46;
+}
+.agent-session .agent-prompt {
+  color: #a1a1aa;
+}
+.agent-session .agent-ask {
+  color: #fafafa;
+}
+.agent-session .agent-dot {
+  color: #4ade80;
+}
+.agent-session .agent-call {
+  color: #d4d4d8;
+}
+.agent-session .agent-arg {
+  color: #a1a1aa;
+}
+.agent-session .agent-say {
+  color: #fafafa;
+  padding-left: 1.4em;
+}
 .feature-icon {
   display: grid;
   place-items: center;
@@ -1077,6 +1137,14 @@ main {
 @media (max-width: 600px) {
   .features {
     grid-template-columns: 1fr;
+  }
+  .feature.full {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .agent-session {
+    grid-column: 1;
+    grid-row: auto;
+    margin-top: 8px;
   }
   .feature.wide {
     grid-column: auto;

@@ -13,6 +13,7 @@ A native desktop music player written in Go with [MyGo](https://github.com/egois
 - Podcast captions, written down on the device as episodes play
 - English and Simplified Chinese
 - Plugins can add accounts, catalogs, podcasts, stations, comments and pages of their own
+- Coding agents, as Claude Code, Codex and Cursor, can put music on, queue it, read lyrics, like songs and make playlists, over MCP
 
 ## Build
 
@@ -21,6 +22,44 @@ go tool mygo dev     # run in development
 go tool mygo build   # package into build/
 go test ./internal/...
 ```
+
+## Coding agents
+
+Ask Claude Code, Codex, Cursor or any agent that speaks [MCP](https://modelcontextprotocol.io) to put something on while you work, play a song next, tell you about the song playing, or make a playlist. **Settings > Coding Agents** adds MyGo Music to Claude Code, Codex, Cursor and VS Code with a click, and shows which agents are connected and what they did lately. Turned off there, agents can do nothing.
+
+The server is the app's own executable, run with `mcp`. To add it by hand:
+
+```bash
+claude mcp add --scope user mygo-music -- "/Applications/MyGo Music.app/Contents/MacOS/MyGo Music" mcp
+codex mcp add mygo-music -- "/Applications/MyGo Music.app/Contents/MacOS/MyGo Music" mcp
+```
+
+```json
+{
+  "mcpServers": {
+    "mygo-music": { "command": "/Applications/MyGo Music.app/Contents/MacOS/MyGo Music", "args": ["mcp"] }
+  }
+}
+```
+
+For Claude Code to use it without asking each time, allow `mcp__mygo-music` in `/permissions`. On Windows and Linux, the command is the path of the app's executable, or of the AppImage. The command speaks MCP on stdio and answers the agent at once; its first call opens the app in the background if it isn't running, and goes to it over a socket in the app's data folder that only you can reach.
+
+| Tool | |
+| --- | --- |
+| `get_now_playing` | the song, playing or paused, how far in, the line being sung, volume, shuffle, repeat and what's next |
+| `control_playback` | play, pause, next, previous, seek, volume, shuffle, repeat |
+| `search` | songs, albums, artists, playlists or podcasts, in every source or one |
+| `play` | songs, an album, a playlist, an artist, a podcast or a station by ref, or the best match for a query: now, next, or at the end of the queue |
+| `get_queue`, `edit_queue` | the queue around the song playing; jump, remove or clear |
+| `get_lyrics` | the song's lyrics with their times, the line being sung marked |
+| `like` | likes or unlikes the song playing, or one by ref |
+| `get_library` | your playlists, liked songs, saved albums, stations, podcasts or recent songs |
+| `get_details` | an album's, playlist's, artist's or podcast's songs |
+| `create_playlist`, `edit_playlist` | makes a playlist of songs, adds, removes and renames |
+| `list_sources` | the sources, who's signed in, what each can do |
+| `show_app` | brings the window up, on Now Playing, its lyrics or the queue |
+
+What they find comes with refs, as `track:local:42` or `playlist:netease:123`, which the others take. There are prompts too, which agents that show them offer as slash commands, as `/mcp__mygo-music__vibe` in Claude Code: `vibe` puts on music that suits the work at hand, `make_playlist` builds a playlist around a theme, and `whats_playing` tells you about the song playing.
 
 ## Podcast captions
 

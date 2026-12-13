@@ -46,6 +46,13 @@ jobs:
             ${{ steps.go-env.outputs.mod }}
           key: test-go-${{ matrix.name }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: test-go-${{ matrix.name }}-
+      # MyGo decodes AAC through GStreamer on Linux, as the app's packages
+      # depend on it, and avdec_aac is gst-libav's.
+      - name: Install GStreamer
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gstreamer1.0-plugins-base gstreamer1.0-libav
       - name: Build
         run: go build -o /dev/null .
       - name: Test

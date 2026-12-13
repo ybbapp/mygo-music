@@ -34,6 +34,7 @@ const paths = {
   captions: () => <><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M7 15h4M14 15h3M7 11h2M12 11h5" /></>,
   globe: () => <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></>,
   bolt: () => <path d="M13 2 4 14h7l-1 8 9-12h-7z" />,
+  terminal: () => <path d="m4 17 6-6-6-6M12 19h8" />,
 } satisfies Record<string, () => JSX.Element>
 
 export type IconName = keyof typeof paths
