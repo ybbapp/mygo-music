@@ -46,7 +46,7 @@ go tool mygo build \
 	-platform "darwin/arm64,darwin/amd64,windows/amd64,windows/arm64,linux/amd64,linux/arm64" \
 	-sign - -skip-notarize -upload
 
-gh release edit "v$version" --draft=false --latest
+gh release edit "v$version" --repo ybbapp/mygo-music --draft=false --latest
 
 manifest="https://github.com/ybbapp/mygo-music/releases/latest/download/update-darwin-arm64.json"
 if ! curl -fsSL "$manifest" | grep -q "\"version\": \"$version\""; then
